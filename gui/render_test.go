@@ -1,0 +1,39 @@
+package main
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+)
+
+// Pictures of the pages, light theme, for a look by eye. Skipped unless
+// RENDER_DIR is set: go test -tags migrated_fynedo -run TestRenderPages .
+func TestRenderPages(t *testing.T) {
+	dir := os.Getenv("RENDER_DIR")
+	if dir == "" {
+		t.Skip("RENDER_DIR not set")
+	}
+	a := test.NewApp()
+	a.Settings().SetTheme(encedoTheme{variant: variantLight})
+	u := &ui{app: a}
+	u.build()
+	u.win.Resize(fyne.NewSize(winW, winH))
+	u.last, u.seen = Status{State: "locked", Auth: "remote+password", TTL: 900, URL: "https://ssh-agent-tester.playground.ence.do", Chosen: "chosen.toml"}, true
+	for name, p := range map[string]pairing{"settings-paired": pairYes, "settings-nophone": pairNone} {
+		u.phones, u.phonesAddr = p, u.last.URL // known: not asked again
+		u.go2(pageStatus)
+		u.go2(pageSettings)
+		f, err := os.Create(filepath.Join(dir, name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, u.win.Canvas().Capture()); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+}

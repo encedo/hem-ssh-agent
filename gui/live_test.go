@@ -119,3 +119,20 @@ func TestLiveUnlockAndLock(t *testing.T) {
 	case <-time.After(2 * time.Second):
 	}
 }
+
+// A phone pairing is found without a token. Skipped unless HEM_URL is set;
+// HEM_PAIRED (yes / no) says what that HEM should answer.
+func TestLivePhonePaired(t *testing.T) {
+	url := os.Getenv("HEM_URL")
+	if url == "" {
+		t.Skip("HEM_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	got := phonePaired(ctx, url)
+	t.Logf("%s: pairing %d (0 unknown, 1 none, 2 paired)", url, got)
+	switch want := os.Getenv("HEM_PAIRED"); {
+	case want == "yes" && got != pairYes, want == "no" && got != pairNone:
+		t.Errorf("got %d, want %s", got, want)
+	}
+}

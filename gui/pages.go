@@ -68,8 +68,13 @@ type winState struct {
 	approval *widget.Select // Settings: how tokens are approved (auth)
 	lifetime *widget.Select // Settings: the token lifetime with the password (ttl)
 	look     *widget.Select // Appearance: System, Light, Dark
-	addr     *widget.Entry
-	keyName  *widget.Entry
+	atLogin  *widget.Check  // Settings: start at login (macOS so far)
+	// phones: whether a phone is paired with the HEM at phonesAddr, asked
+	// when Settings opens.
+	phones     pairing
+	phonesAddr string
+	addr       *widget.Entry
+	keyName    *widget.Entry
 	// message: the outcome of the last action on this page; cleared when the
 	// page changes.
 	message string
@@ -125,6 +130,7 @@ func (u *ui) build() {
 			u.app.Settings().SetTheme(th)
 		}
 	}
+	u.atLogin = widget.NewCheck("", nil)
 	u.addr = widget.NewEntry()
 	u.addr.SetPlaceHolder("https://")
 	u.addr.OnSubmitted = func(string) { u.submit() }
@@ -177,6 +183,8 @@ func (u *ui) go2(p page) {
 		u.approval.SetSelected(approvalLabel(s.Auth))
 		u.lifetime.Options = lifetimeOptions(s.TTL)
 		u.lifetime.SetSelected(lifetimeLabel(s.TTL))
+		u.atLogin.SetChecked(autostartOn())
+		u.askPhones(s.URL)
 	}
 	u.page, u.message = p, ""
 	u.renderWindow()
@@ -640,12 +648,17 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	enable(u.addr, !s.URLFixed && s.Chosen != "")
 	enable(u.approval, !s.AuthFixed && s.Chosen != "")
 	enable(u.lifetime, !s.TTLFixed && s.Chosen != "" && approvalName(u.approval.Selected) != "remote")
-	fields := form(
+	rows := [][2]fyne.CanvasObject{
 		field("HEM address", u.addr, "Another address means choosing its keys again."),
-		field("Approve with", u.approval, "Phone: the Encedo Authenticator paired with this HEM."),
+		field("Approve with", u.approval, u.phoneHint(s.URL)),
 		field("Token lifetime", u.lifetime, "How long one password login signs."),
 		field("Remember", u.remember, "The default when unlocking with the password."),
-		field("Appearance", u.look, ""))
+		field("Appearance", u.look, ""),
+	}
+	if autostartSupported {
+		rows = append(rows, field("Start at login", u.atLogin, "Opens this window and the agent when you log in."))
+	}
+	fields := form(rows...)
 	choose := widget.NewButton("Choose keys...", func() {
 		addr := strings.TrimRight(strings.TrimSpace(u.addr.Text), "/")
 		if !isHTTPS(addr) {
@@ -663,7 +676,7 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 		body.Add(muted("Greyed out: named in the configuration file (" + agentConfigHint() + ")."))
 	}
 	save := primary("Save", u.onSaveSettings)
-	if u.busy || s.Chosen == "" {
+	if u.busy {
 		save.Disable()
 	}
 	return frame(container.NewVScroll(body), buttons(nil, widget.NewButton("Close", func() { u.go2(pageStatus); u.win.Hide() }), save))
@@ -686,20 +699,39 @@ func enable(w disabler, on bool) {
 // agent reloads (which locks it: its tokens were got the old way); another
 // address opens Choose keys for it - the keys of the old one do not count.
 func (u *ui) onSaveSettings() {
-	s, seen, _ := u.snapshot()
-	if !seen || u.busy || s.Chosen == "" {
+	if u.busy {
 		return
 	}
+	// Start at login first: a file of this window's, the agent not needed.
+	started := false
+	if autostartSupported && u.atLogin.Checked != autostartOn() {
+		if err := setAutostart(u.atLogin.Checked); err != nil {
+			log.Printf("hem-ssh-agent-gui: start at login: %v", err)
+			u.say("Start at login not changed - Show log says why.")
+			return
+		}
+		started = true
+	}
+	s, seen, _ := u.snapshot()
 	addr := strings.TrimRight(strings.TrimSpace(u.addr.Text), "/")
-	newAddr := !s.URLFixed && addr != s.URL
+	auth, ttl := approvalName(u.approval.Selected), lifetimeSeconds(u.lifetime.Selected)
+	choosable := seen && s.Chosen != ""
+	newAddr := choosable && !s.URLFixed && addr != s.URL
+	newAuth := choosable && ((!s.AuthFixed && auth != s.Auth) || (!s.TTLFixed && ttl != s.TTL && auth != "remote"))
 	if newAddr && !isHTTPS(addr) {
 		u.say("The HEM address must start with https://")
 		return
 	}
-	auth, ttl := approvalName(u.approval.Selected), lifetimeSeconds(u.lifetime.Selected)
-	newAuth := (!s.AuthFixed && auth != s.Auth) || (!s.TTLFixed && ttl != s.TTL && auth != "remote")
+	if newAuth && !newAddr && auth == "remote" && u.phonesAddr == s.URL && u.phones == pairNone {
+		u.say("No phone is paired with this HEM - pair one in Encedo Manager, or keep the password.")
+		return
+	}
 	if !newAddr && !newAuth {
-		u.say("Nothing changed.")
+		if started {
+			u.say("Saved.")
+		} else {
+			u.say("Nothing changed.")
+		}
 		return
 	}
 	if newAuth {
@@ -739,6 +771,41 @@ func (u *ui) onSaveSettings() {
 		return
 	}
 	u.openKeys(addr, false)
+}
+
+// askPhones asks the HEM at url whether a phone is paired with it; Settings
+// shows the answer under Approve with.
+func (u *ui) askPhones(url string) {
+	if url == "" || (url == u.phonesAddr && u.phones != pairUnknown) {
+		return
+	}
+	u.phones, u.phonesAddr = pairUnknown, url
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		p := phonePaired(ctx, url)
+		fyne.Do(func() {
+			if u.phonesAddr != url {
+				return // another HEM since
+			}
+			u.phones = p
+			if u.page == pageSettings {
+				u.renderWindow()
+			}
+		})
+	}()
+}
+
+func (u *ui) phoneHint(url string) string {
+	if url == u.phonesAddr {
+		switch u.phones {
+		case pairYes:
+			return "A phone is paired with this HEM: its Encedo Authenticator approves."
+		case pairNone:
+			return "No phone is paired with this HEM - pair one in Encedo Manager."
+		}
+	}
+	return "Phone: the Encedo Authenticator paired with this HEM."
 }
 
 var approvalLabels = []string{"Password", "Phone", "Phone, or the password"}

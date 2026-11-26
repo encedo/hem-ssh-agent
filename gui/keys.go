@@ -96,6 +96,9 @@ func (k *keySession) search(ctx context.Context) ([]hemKey, error) {
 		opts.ReturnPubkey = true
 		entries, err = k.c.SearchKeysAll(ctx, tok, prefix, opts)
 	}
+	if errors.As(err, &he) && he.Status == 404 {
+		err = errNoSSHKeys // a device with no match answers 404
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +118,34 @@ func (k *keySession) search(ctx context.Context) ([]hemKey, error) {
 	}
 	sort.SliceStable(keys, func(i, j int) bool { return keys[i].Label < keys[j].Label })
 	return keys, nil
+}
+
+// phonePrefix: a phone paired with the HEM is a key in it whose description
+// is "EXTAID" and the phone's id (DEV-519) - how Encedo Manager lists the
+// paired phones too. Six bytes: the HEM finds them without a token.
+const phonePrefix = "EXTAID"
+
+// pairing: whether a phone is paired with the HEM.
+type pairing int
+
+const (
+	pairUnknown pairing = iota // not asked, or the HEM did not say (allow_keysearch off)
+	pairNone
+	pairYes
+)
+
+// phonePaired asks the HEM at url, without a token, for a paired phone's key.
+func phonePaired(ctx context.Context, url string) pairing {
+	c := hem.NewClient(url, hem.Config{DisableTokenCache: true})
+	entries, err := c.SearchKeysAll(ctx, "", []byte(phonePrefix), hem.SearchOpts{Match: hem.MatchPrefix})
+	var he *hem.HemError
+	switch {
+	case err == nil && len(entries) > 0:
+		return pairYes
+	case err == nil, errors.As(err, &he) && he.Status == 404:
+		return pairNone
+	}
+	return pairUnknown
 }
 
 // complete reads the public keys the search left out, with one token for

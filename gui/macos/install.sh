@@ -5,8 +5,10 @@
 #
 # Copies the app to ~/Applications and adds a LaunchAgent
 # (~/Library/LaunchAgents/com.encedo.hem-ssh-agent.plist) that starts the
-# window at logon; the window starts the agent. The configuration
-# (~/.config/hem-ssh-agent/config.toml) is never written here.
+# window at logon (the same file as Settings > Start at login); the window
+# starts the agent. No configuration is needed: the window's setup chooses
+# the HEM and its keys (chosen.toml); ~/.config/hem-ssh-agent/config.toml,
+# when there, wins - it is never written here.
 set -eu
 
 autostart=1
@@ -21,15 +23,6 @@ label=com.encedo.hem-ssh-agent
 if [ ! -d "$src/$name" ]; then
 	echo "$src/$name is missing (usage: $0 [--no-autostart] [<directory>])" >&2
 	exit 2
-fi
-
-# Started at logon, the agent reads this; without it it stops at once (as
-# install.ps1 on Windows, the configuration comes first). No XDG_CONFIG_HOME:
-# a LaunchAgent does not get the shell's environment.
-cfg="$HOME/.config/hem-ssh-agent/config.toml"
-if [ "$autostart" = 1 ] && [ ! -f "$cfg" ]; then
-	echo "No configuration at $cfg - make one first (README.md), or install with --no-autostart." >&2
-	exit 1
 fi
 
 apps="$HOME/Applications"
@@ -80,5 +73,6 @@ Point ssh at the agent (macOS's own agent keeps SSH_AUTH_SOCK) - in ~/.ssh/confi
         IdentityAgent ~/.hem-ssh-agent/hem-ssh-agent.sock
 Git commit signing reads SSH_AUTH_SOCK: export SSH_AUTH_SOCK=~/.hem-ssh-agent/hem-ssh-agent.sock
 
-The configuration: ~/.config/hem-ssh-agent/config.toml (README.md).
+Open the app: its setup chooses the HEM and the keys. Start at login is in its
+Settings. A configuration file is optional: ~/.config/hem-ssh-agent/config.toml (README.md).
 EOF
