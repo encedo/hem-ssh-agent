@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 
 	hem "github.com/encedo/hem-sdk-go"
 )
@@ -15,13 +17,13 @@ import (
 // The window keeps one size in every state, with the longest message too
 // (owner, 2026-11-24): a fixed-size window that has to grow puts its canvas
 // out of step with itself on Windows - a blank band, clicks landing elsewhere.
-func TestWindowKeepsOneSize(t *testing.T) {
+// So every page, in every state and with the longest message, fits the one
+// size the window has.
+func TestPagesFitTheWindow(t *testing.T) {
 	u := &ui{app: test.NewApp()}
 	u.build()
-	base := u.win.Content().MinSize()
-	if base.Width > 400 {
-		t.Fatalf("content %v wider than the window", base)
-	}
+	pad := 2 * theme.Padding()
+	limit := fyne.NewSize(winW-pad, winH-pad)
 	keys := make([]KeyInfo, 8)
 	for i := range keys {
 		keys[i] = KeyInfo{Kid: fmt.Sprintf("%032x", i), Comment: "a key with a fairly long comment " + strings.Repeat("x", 20)}
@@ -33,13 +35,22 @@ func TestWindowKeepsOneSize(t *testing.T) {
 		{State: "ready", Auth: "remote+password", URL: long, Keys: keys, ExpiresAt: time.Now().Unix() + 300, Source: "phone"},
 		{State: "waiting", Auth: "remote+password", URL: long, Keys: keys, Pending: &Pending{Note: "sign", Since: 1}},
 	}
+	hemKeys := make([]hemKey, 12)
+	for i := range hemKeys {
+		hemKeys[i] = hemKey{KID: fmt.Sprintf("%032x", i), Label: "a key with a long label " + strings.Repeat("y", 30), PubKey: make([]byte, 32)}
+	}
+	pages := []page{pageStatus, pageUnlock, pageSignIn, pageKeys, pageNewKey, pageCreated, pageSetup, pageSettings}
 	for i, s := range states {
 		u.last, u.seen = s, true
-		for _, msg := range []string{"", "Not unlocked: " + humanError(&hem.HemError{Status: 401}), strings.Repeat("a long message ", 30)} {
-			u.message = msg
-			u.renderWindow()
-			if got := u.win.Content().MinSize(); got != base {
-				t.Errorf("state %d, message %q: content %v, want %v", i, msg, got, base)
+		for _, p := range pages {
+			u.ks = newKeySession("https://h", nil, true)
+			u.ksAddr, u.hemKeys, u.created = long, hemKeys, &hemKeys[0]
+			for _, msg := range []string{"", "Not unlocked: " + humanError(&hem.HemError{Status: 401}), strings.Repeat("a long message ", 30)} {
+				u.page, u.message = p, msg
+				u.renderWindow()
+				if got := u.win.Content().MinSize(); got.Width > limit.Width || got.Height > limit.Height {
+					t.Errorf("state %d, page %d, message %q: content %v, window %v", i, p, msg, got, limit)
+				}
 			}
 		}
 	}

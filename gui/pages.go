@@ -1,0 +1,1280 @@
+package main
+
+// The window and the tray menu. The tray menu is the main way in: its first
+// line says the state, then only what can be done now. The window is one
+// fixed-size window whose content is one page at a time, each with one job
+// and one main button: Status, Unlock, Sign in (to list keys), SSH keys,
+// New SSH key, Key created, the first-run setup and Settings.
+//
+// The pages are drawn again from the state on every change (renderWindow);
+// the fields a person types into (password, address, key name) are made once
+// and kept, so a redraw never loses what was typed.
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"fyne.io/fyne/v2/canvas"
+	"image/color"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+	"golang.org/x/crypto/ssh"
+
+	hem "github.com/encedo/hem-sdk-go"
+)
+
+// The window's one size (owner: constant width and height - a fixed-size
+// window that has to grow puts its canvas out of step on Windows).
+const winW, winH = 460, 520
+
+// margin: between the window's edge and its content (on top of the window's
+// own padding).
+const margin = 12
+
+type page int
+
+const (
+	pageStatus page = iota
+	pageUnlock
+	pageSignIn
+	pageKeys
+	pageNewKey
+	pageCreated
+	pageSetup
+	pageSettings
+)
+
+// winState: what the window shows and what is typed into it (UI goroutine).
+type winState struct {
+	page     page
+	pass     *widget.Entry
+	remember *widget.Select // Settings: the default how long to remember
+	keepNow  *widget.Select // Unlock, Keys: this time (starts at the default)
+	look     *widget.Select // Appearance: System, Light, Dark
+	addr     *widget.Entry
+	keyName  *widget.Entry
+	// message: the outcome of the last action on this page; cleared when the
+	// page changes.
+	message string
+	busy    bool
+
+	// The keys flow: the HEM session, its SSH keys and the ones ticked.
+	ks      *keySession
+	ksAddr  string
+	hemKeys []hemKey
+	ticked  map[string]bool
+	created *hemKey
+	// setup: the keys flow runs as the first-run setup (steps shown).
+	setup bool
+	// afterSignIn runs once the Sign in page has the password (nil: the phone).
+	afterSignIn func(pass []byte)
+	// useBtn: the keys page's main button, its count kept current as boxes
+	// are ticked without drawing the page again.
+	useBtn *widget.Button
+}
+
+// build makes the window. With a tray it is shown from the tray and hidden,
+// not closed, so the application keeps running; without one (yet) it is the
+// application (closeWindow).
+func (u *ui) build() {
+	u.win = u.app.NewWindow(windowTitle)
+	u.win.SetIcon(fyne.NewStaticResource("icon.png", iconPNG))
+	u.pass = widget.NewPasswordEntry()
+	u.pass.OnSubmitted = func(string) { u.submit() }
+	labels := make([]string, len(keepChoices))
+	for i, c := range keepChoices {
+		labels[i] = c.label
+	}
+	u.remember = widget.NewSelect(labels, func(label string) {
+		u.app.Preferences().SetInt(prefKeepFor, int(keepFor(label)/time.Second))
+	})
+	u.remember.SetSelected(keepLabel(u.savedKeepFor()))
+	u.keepNow = widget.NewSelect(labels, nil)
+	// OnChanged only after SetSelected (which calls it): a theme set here, on
+	// a window not shown yet, crashes Fyne (it applies the theme to every
+	// window, this one without its native window - macOS and Windows).
+	u.look = widget.NewSelect(themeLabels, nil)
+	u.look.SetSelected(themeLabel(u.app.Preferences().StringWithFallback(prefTheme, "system")))
+	u.look.OnChanged = func(label string) {
+		name := themeName(label)
+		u.app.Preferences().SetString(prefTheme, name)
+		if th, err := themeFor(name); err == nil {
+			u.app.Settings().SetTheme(th)
+		}
+	}
+	u.addr = widget.NewEntry()
+	u.addr.SetPlaceHolder("https://")
+	u.addr.OnSubmitted = func(string) { u.submit() }
+	u.keyName = widget.NewEntry()
+	u.keyName.SetPlaceHolder("e.g. laptop 2026")
+	u.keyName.OnSubmitted = func(string) { u.submit() }
+	u.ticked = map[string]bool{}
+	u.win.SetFixedSize(true) // a small dialog: no maximise, no resize
+	u.win.Resize(fyne.NewSize(winW, winH))
+	u.win.SetCloseIntercept(u.closeWindow)
+}
+
+// present shows the window at the page that fits the state.
+func (u *ui) present() { u.open(u.homePage()) }
+
+// open shows the window at page p.
+func (u *ui) open(p page) {
+	if u.noGL {
+		u.notify("No window", noWindowHelp)
+		return
+	}
+	if u.win == nil {
+		// Made only now: Fyne applies a settings change (any Fyne app's first
+		// start touches its settings directory) to every window, and on
+		// Windows a window that was never shown crashes it (setDarkMode on a
+		// nil native window).
+		u.build()
+	}
+	u.go2(p)
+	// Centred - otherwise left to the window manager. A no-op on native
+	// Wayland, where the window cannot place or raise itself (gui/README.md).
+	u.win.CenterOnScreen()
+	u.win.Show()
+	u.win.RequestFocus()
+	u.focus()
+}
+
+// go2 switches the page and draws it.
+func (u *ui) go2(p page) {
+	if p != pageSignIn && p != pageKeys && p != pageNewKey && p != pageCreated {
+		u.endKeys()
+	}
+	if p == pageUnlock && p != u.page {
+		u.keepNow.SetSelected(keepLabel(u.savedKeepFor()))
+	}
+	u.page, u.message = p, ""
+	u.renderWindow()
+	u.focus()
+}
+
+func (u *ui) focus() {
+	if u.win == nil {
+		return
+	}
+	switch u.page {
+	case pageUnlock, pageSignIn:
+		u.win.Canvas().Focus(u.pass)
+	case pageNewKey:
+		u.win.Canvas().Focus(u.keyName)
+	case pageSetup:
+		u.win.Canvas().Focus(u.addr)
+	}
+}
+
+// homePage: not set up - the setup; locked with a password - Unlock;
+// otherwise the state.
+func (u *ui) homePage() page {
+	s, seen, _ := u.snapshot()
+	switch {
+	case seen && s.State == "unconfigured" && canChoose(s):
+		return pageSetup
+	case seen && canUnlock(s) && passwordAllowed(s):
+		return pageUnlock
+	}
+	return pageStatus
+}
+
+// submit: Enter in a field presses the page's main button.
+func (u *ui) submit() {
+	switch u.page {
+	case pageUnlock:
+		u.onUnlock()
+	case pageSignIn:
+		u.onSignIn()
+	case pageNewKey:
+		u.onCreateKey()
+	case pageSetup:
+		u.onSetupContinue()
+	}
+}
+
+// endKeys ends the keys flow: the session (and the password it holds) is
+// dropped.
+func (u *ui) endKeys() {
+	if u.ks != nil {
+		u.ks.close()
+		u.ks = nil
+	}
+	u.hemKeys, u.created, u.afterSignIn, u.setup = nil, nil, nil, false
+	clear(u.ticked)
+}
+
+// closeWindow: hidden, not closed (the tray keeps the application); without a
+// tray (yet) the window is the application and closing it quits. Closed
+// while a sign waits for the password: that sign ends unsigned at once, as
+// with Lock, instead of waiting out its time.
+func (u *ui) closeWindow() {
+	if !u.trayUp {
+		u.app.Quit()
+		return
+	}
+	u.win.Hide()
+	u.endKeys()
+	u.pass.SetText("")
+	if s, seen, _ := u.snapshot(); seen && s.Pending != nil && s.Pending.Password {
+		u.onLock()
+	}
+}
+
+// --- the tray menu ---
+
+func (u *ui) renderMenu() {
+	if u.desk == nil {
+		return
+	}
+	s, seen, down := u.snapshot()
+	state := fyne.NewMenuItem(u.stateLine(), nil)
+	state.Disabled = true
+	items := []*fyne.MenuItem{state, fyne.NewMenuItemSeparator()}
+	if down != "" && u.agentArgs != nil {
+		items = append(items, fyne.NewMenuItem("Start the agent", u.onStartAgent))
+	}
+	if seen && s.Auth == "remote+password" && s.Pending != nil && !s.Pending.Password {
+		// No phone at hand: stop asking it, unlock with the password instead.
+		items = append(items, fyne.NewMenuItem("Use password...", u.onUsePassword))
+	}
+	// One item that follows the state (owner): Set up while there are no
+	// keys, Lock while there is something to lock, otherwise Unlock.
+	switch {
+	case seen && s.State == "unconfigured" && canChoose(s):
+		items = append(items, fyne.NewMenuItem("Set up...", func() { u.open(pageSetup) }))
+	case u.canLock(s, seen):
+		items = append(items, fyne.NewMenuItem("Lock", u.onLock))
+	case seen && canUnlock(s) && passwordAllowed(s):
+		items = append(items, fyne.NewMenuItem("Unlock...", func() { u.open(pageUnlock) }))
+	}
+	if seen && canUnlockPhone(s) {
+		items = append(items, fyne.NewMenuItem("Approve on phone", u.onUnlockPhone))
+	}
+	items = append(items, fyne.NewMenuItemSeparator())
+	keys := fyne.NewMenuItem("Keys...", u.onKeysMenu)
+	keys.Disabled = !seen || !canChoose(s)
+	items = append(items, keys,
+		fyne.NewMenuItem("Status", func() { u.open(pageStatus) }),
+		fyne.NewMenuItem("Settings...", func() { u.open(pageSettings) }),
+		fyne.NewMenuItem("Show log", u.onLog))
+	// Fyne adds Quit only to the first tray menu it renders, not to the ones
+	// set later: so here, every time.
+	quit := fyne.NewMenuItem("Quit", u.app.Quit)
+	quit.IsQuit = true
+	items = append(items, fyne.NewMenuItemSeparator(), quit)
+	if u.menu == nil {
+		u.menu = fyne.NewMenu(windowTitle)
+	}
+	u.menu.Items = items
+	u.desk.SetSystemTrayMenu(u.menu)
+}
+
+func (u *ui) onKeysMenu() {
+	s, _, _ := u.snapshot()
+	u.open(pageStatus)
+	u.openKeys(s.URL, false)
+}
+
+// --- drawing ---
+
+func (u *ui) renderWindow() {
+	if u.win == nil {
+		return
+	}
+	s, seen, _ := u.snapshot()
+	// Unlocked meanwhile (the phone, ssh-add -X): nothing left to unlock.
+	if u.page == pageUnlock && seen && !canUnlock(s) && !u.busy {
+		u.page = pageStatus
+	}
+	var title string
+	var c fyne.CanvasObject
+	switch u.page {
+	case pageUnlock:
+		title, c = "Unlock", u.unlockPage(s)
+	case pageSignIn:
+		title, c = "Sign in to the HEM", u.signInPage(s)
+	case pageKeys:
+		title, c = "SSH keys", u.keysPage()
+	case pageNewKey:
+		title, c = "New SSH key", u.newKeyPage(s)
+	case pageCreated:
+		title, c = "New SSH key", u.createdPage()
+	case pageSetup:
+		title, c = "Set up", u.setupPage(s)
+	case pageSettings:
+		title, c = "Settings", u.settingsPage(s)
+	default:
+		title, c = windowTitle, u.statusPage(s, seen)
+	}
+	if title != windowTitle {
+		title = windowTitle + " - " + title
+	}
+	u.win.SetTitle(title)
+	// A margin of its own: the window's padding alone puts the buttons
+	// against the window's edge.
+	u.win.SetContent(container.New(layout.NewCustomPaddedLayout(margin, margin, margin, margin), c))
+}
+
+// frame: a page - its content on top, its buttons at the bottom.
+func frame(body fyne.CanvasObject, footer fyne.CanvasObject) fyne.CanvasObject {
+	// The buttons get the same room above them as the window's edge gives
+	// them below and on the right (margin).
+	return container.NewBorder(nil, vbox(widget.NewSeparator(), gap(margin-theme.Padding()), footer), nil, nil, body)
+}
+
+func heading(s string) *widget.Label {
+	l := widget.NewLabelWithStyle(s, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	l.SizeName = theme.SizeNameSubHeadingText
+	l.Wrapping = fyne.TextWrapWord
+	return l
+}
+
+func bold(s string) *widget.Label {
+	return widget.NewLabelWithStyle(s, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+}
+
+func wrapped(l *widget.Label) *widget.Label {
+	l.Wrapping = fyne.TextWrapWord
+	return l
+}
+
+func muted(s string) *widget.Label {
+	l := widget.NewLabel(s)
+	l.Wrapping = fyne.TextWrapWord
+	l.Importance = widget.LowImportance
+	return l
+}
+
+func primary(s string, f func()) *widget.Button {
+	b := widget.NewButton(s, f)
+	b.Importance = widget.HighImportance
+	return b
+}
+
+func link(s string, f func()) *widget.Hyperlink {
+	h := widget.NewHyperlink(s, nil)
+	h.OnTapped = f
+	return h
+}
+
+// form: fields with their labels on the left, aligned left (widget.Form
+// aligns them right).
+func form(fields ...[2]fyne.CanvasObject) fyne.CanvasObject {
+	var objs []fyne.CanvasObject
+	for _, f := range fields {
+		objs = append(objs, f[0], f[1])
+	}
+	return container.New(layout.NewFormLayout(), objs...)
+}
+
+// field: a label (at the top of its row) and an input with an optional hint
+// under it.
+func field(label string, in fyne.CanvasObject, hint string) [2]fyne.CanvasObject {
+	l := container.NewVBox(bold(label))
+	if hint == "" {
+		return [2]fyne.CanvasObject{l, in}
+	}
+	h := widget.NewLabel(hint)
+	h.Wrapping = fyne.TextWrapWord
+	h.Importance = widget.LowImportance
+	h.SizeName = theme.SizeNameCaptionText
+	return [2]fyne.CanvasObject{l, container.New(layout.NewCustomPaddedVBoxLayout(-theme.Padding()*2), in, h)}
+}
+
+// gap: empty vertical space.
+func gap(h float32) fyne.CanvasObject {
+	r := canvas.NewRectangle(color.Transparent)
+	r.SetMinSize(fyne.NewSize(0, h))
+	return r
+}
+
+// buttons: right-aligned, the main one last; lead (may be nil) on the left.
+func buttons(lead fyne.CanvasObject, bs ...fyne.CanvasObject) fyne.CanvasObject {
+	right := container.NewHBox(bs...)
+	if lead == nil {
+		return container.NewBorder(nil, nil, nil, right)
+	}
+	return container.NewBorder(nil, nil, lead, right)
+}
+
+// messageLabel: the page's message, or nothing.
+func (u *ui) messageLabel() fyne.CanvasObject {
+	if u.message == "" {
+		return layout.NewSpacer()
+	}
+	l := widget.NewLabel(u.message)
+	l.Wrapping = fyne.TextWrapWord
+	return l
+}
+
+// steps: the setup's progress (n of 3), nil outside the setup.
+func (u *ui) steps(n int) fyne.CanvasObject {
+	if !u.setup && u.page != pageSetup {
+		return nil
+	}
+	p := widget.NewProgressBar()
+	p.SetValue(float64(n) / 3)
+	p.TextFormatter = func() string { return fmt.Sprintf("Step %d of 3", n) }
+	return p
+}
+
+func vbox(objs ...fyne.CanvasObject) *fyne.Container {
+	var keep []fyne.CanvasObject
+	for _, o := range objs {
+		if o != nil {
+			keep = append(keep, o)
+		}
+	}
+	return container.NewVBox(keep...)
+}
+
+func host(url string) string {
+	h := strings.TrimPrefix(strings.TrimPrefix(url, "https://"), "http://")
+	return strings.TrimSuffix(h, "/")
+}
+
+// --- Status ---
+
+func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
+	var icon fyne.Resource = theme.NewWarningThemedResource(theme.WarningIcon())
+	switch {
+	case seen && s.State == "ready":
+		icon = theme.NewSuccessThemedResource(theme.ConfirmIcon())
+	case seen && s.State == "waiting":
+		icon = theme.NewPrimaryThemedResource(theme.HistoryIcon())
+	}
+	head := container.NewBorder(nil, nil, widget.NewIcon(icon), nil, heading(u.stateLine()))
+	body := vbox(head)
+	if seen && s.URL != "" {
+		body.Add(muted(host(s.URL)))
+	}
+	if seen && len(s.Keys) > 0 {
+		keys := container.NewVBox()
+		for _, k := range s.Keys {
+			keys.Add(widget.NewLabel(oneLine(k.Comment)))
+		}
+		body.Add(widget.NewCard("", "", keys))
+	}
+	body.Add(u.messageLabel())
+	var bs []fyne.CanvasObject
+	if seen && canChoose(s) {
+		bs = append(bs, widget.NewButton("Keys...", func() { u.openKeys(s.URL, false) }))
+	}
+	switch {
+	case seen && s.State == "unconfigured" && canChoose(s):
+		bs = append(bs, primary("Set up...", func() { u.go2(pageSetup) }))
+	case u.canLock(s, seen):
+		bs = append(bs, primary("Lock", u.onLock))
+	case seen && canUnlock(s) && passwordAllowed(s):
+		bs = append(bs, primary("Unlock...", func() { u.go2(pageUnlock) }))
+	}
+	var lead fyne.CanvasObject
+	if seen && canUnlockPhone(s) {
+		lead = link("Approve on phone", u.onUnlockPhone)
+	}
+	return frame(container.NewVScroll(body), buttons(lead, bs...))
+}
+
+// --- Unlock ---
+
+func (u *ui) unlockPage(s Status) fyne.CanvasObject {
+	body := vbox(muted(host(s.URL)), form(field("Password", u.pass, ""), field("Remember", u.keepNow, "")), u.messageLabel())
+	var lead fyne.CanvasObject
+	if canUnlockPhone(s) {
+		lead = link("Approve on phone instead", u.onUnlockPhone)
+	}
+	b := primary("Unlock", u.onUnlock)
+	if u.busy {
+		b.Disable()
+	}
+	return frame(body, buttons(lead, b))
+}
+
+func (u *ui) onUnlock() {
+	s, seen, _ := u.snapshot()
+	if u.busy || !seen || !passwordAllowed(s) || !canUnlock(s) {
+		return
+	}
+	if u.pass.Text == "" {
+		u.message = humanError(errNoPassword)
+		u.renderWindow()
+		return
+	}
+	pass := []byte(u.pass.Text)
+	keep := keepFor(u.keepNow.Selected)
+	u.pass.SetText("")
+	u.busy, u.message = true, "Logging in to the HEM..."
+	u.renderWindow()
+	go func() {
+		exp, err := u.login(s, pass, keep)
+		fyne.Do(func() {
+			u.busy = false
+			if err != nil {
+				u.message = "Not unlocked: " + humanError(err)
+				u.renderWindow()
+				return
+			}
+			u.go2(pageStatus)
+			u.win.Hide()
+			if keep != 0 {
+				u.notify("Unlocked", "Signing "+u.rememberedUntil()+"; the token is renewed by this window.")
+			} else {
+				u.notify("Unlocked", "Signing until "+exp.Format("15:04"))
+			}
+		})
+	}()
+}
+
+// onUnlockPhone: the agent asks the phone for a token now, so that the next
+// ssh does not wait for it (remote modes).
+func (u *ui) onUnlockPhone() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := ask(ctx, u.control, Request{Op: "unlock_phone"})
+		u.do(func() {
+			if err != nil {
+				u.notify("Phone not asked", humanError(err))
+				return
+			}
+			u.notify("Approve on your phone", "The agent is asking your phone.")
+			if u.win != nil && u.page == pageUnlock {
+				u.go2(pageStatus)
+			}
+		})
+	}()
+}
+
+// --- the setup and Settings ---
+
+func (u *ui) setupPage(s Status) fyne.CanvasObject {
+	if s.URL != "" && u.addr.Text == "" {
+		u.addr.SetText(s.URL)
+	}
+	if s.URLFixed {
+		u.addr.SetText(s.URL)
+		u.addr.Disable()
+	} else {
+		u.addr.Enable()
+	}
+	body := vbox(u.steps(1), heading("Where is your HEM?"),
+		muted("The address of your Encedo HEM, as in Encedo Manager."),
+		form(field("HEM address", u.addr, "")),
+		u.messageLabel(),
+		muted("Next: sign in with the HEM password or the phone, then pick an SSH key or make a new one. After that the window only unlocks."))
+	b := primary("Continue", u.onSetupContinue)
+	if u.busy {
+		b.Disable()
+	}
+	return frame(body, buttons(nil, b))
+}
+
+// onSetupContinue: the address answers as a HEM - then its keys.
+func (u *ui) onSetupContinue() {
+	if u.busy {
+		return
+	}
+	addr := strings.TrimRight(strings.TrimSpace(u.addr.Text), "/")
+	if !isHTTPS(addr) {
+		u.message = "The HEM address must start with https://"
+		u.renderWindow()
+		return
+	}
+	u.busy, u.message = true, "Looking for the HEM..."
+	u.renderWindow()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		ks := newKeySession(addr, nil, false)
+		v, err := ks.c.GetVersion(ctx)
+		ks.close()
+		fyne.Do(func() {
+			u.busy = false
+			if err != nil {
+				u.message = "No HEM there: " + humanError(err)
+				u.renderWindow()
+				return
+			}
+			log.Printf("hem-ssh-agent-gui: HEM at %s, firmware %s", addr, v.FWV)
+			u.openKeys(addr, true)
+		})
+	}()
+}
+
+func (u *ui) settingsPage(s Status) fyne.CanvasObject {
+	if u.addr.Text == "" {
+		u.addr.SetText(s.URL)
+	}
+	if s.URLFixed {
+		u.addr.SetText(s.URL)
+		u.addr.Disable()
+	} else {
+		u.addr.Enable()
+	}
+	fields := form(
+		field("HEM address", u.addr, "Another address means choosing its keys again."),
+		field("Remember", u.remember, "The default when unlocking with the password."),
+		field("Appearance", u.look, ""))
+	choose := widget.NewButton("Choose keys...", func() {
+		addr := strings.TrimRight(strings.TrimSpace(u.addr.Text), "/")
+		if !isHTTPS(addr) {
+			u.message = "The HEM address must start with https://"
+			u.renderWindow()
+			return
+		}
+		u.openKeys(addr, false)
+	})
+	if !canChoose(s) {
+		choose.Disable()
+	}
+	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(choose, widget.NewButton("Show log", u.onLog)), u.messageLabel())
+	if s.KeysFixed {
+		body.Add(muted("The keys are named in the configuration file (" + agentConfigHint() + ")."))
+	}
+	return frame(body, buttons(nil, widget.NewButton("Close", func() { u.go2(pageStatus); u.win.Hide() })))
+}
+
+func agentConfigHint() string { return "config.toml" }
+
+// --- the keys flow ---
+
+// openKeys starts the keys flow for the HEM at addr: its SSH keys are
+// searched - without a login when the HEM allows it, otherwise Sign in.
+func (u *ui) openKeys(addr string, setup bool) {
+	s, _, _ := u.snapshot()
+	u.endKeys()
+	u.setup, u.ksAddr = setup, addr
+	if addr == s.URL {
+		for _, k := range s.Keys {
+			u.ticked[strings.ToLower(k.Kid)] = true
+		}
+	}
+	u.ks = newKeySession(addr, nil, s.Auth == "remote" || s.Auth == "remote+password")
+	u.keepNow.SetSelected(keepLabel(u.savedKeepFor()))
+	u.page, u.message = pageKeys, ""
+	u.search()
+}
+
+// search lists the HEM's SSH keys with the session as it is.
+func (u *ui) search() {
+	ks := u.ks
+	u.busy, u.message = true, "Looking for the HEM's SSH keys..."
+	if len(ks.pass) == 0 && ks.phone {
+		u.message += " Approve on your phone if it asks."
+	}
+	u.renderWindow()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		keys, err := ks.search(ctx)
+		fyne.Do(func() {
+			if u.ks != ks {
+				return // closed meanwhile
+			}
+			u.busy = false
+			switch {
+			case errors.Is(err, errPasswordNeeded):
+				u.signIn(func(pass []byte) {
+					u.ks.pass = pass
+					u.page = pageKeys
+					u.search()
+				})
+				return
+			case errors.Is(err, errNoSSHKeys):
+				u.hemKeys, u.message = []hemKey{}, "The HEM has no SSH keys yet - make one with New SSH key."
+			case err != nil:
+				u.message = "Keys not listed: " + keysError(err)
+			default:
+				u.hemKeys, u.message = keys, ""
+			}
+			u.renderWindow()
+		})
+	}()
+}
+
+// signIn shows Sign in; then runs with the password typed (or nil when the
+// phone is chosen).
+func (u *ui) signIn(then func(pass []byte)) {
+	u.afterSignIn = then
+	u.page, u.message = pageSignIn, ""
+	u.renderWindow()
+	u.focus()
+}
+
+func (u *ui) signInPage(s Status) fyne.CanvasObject {
+	body := vbox(u.steps(2), heading("Sign in to the HEM"),
+		muted("To list its SSH keys and read their public keys - "+host(u.ksAddr)),
+		form(field("Password", u.pass, "")),
+		u.messageLabel())
+	var lead fyne.CanvasObject
+	if u.ks != nil && u.ks.phone {
+		lead = link("Approve on phone instead", func() {
+			if f := u.afterSignIn; f != nil {
+				u.afterSignIn = nil
+				f(nil)
+			}
+		})
+	}
+	return frame(body, buttons(lead, widget.NewButton("Cancel", u.cancelKeys), primary("Sign in", u.onSignIn)))
+}
+
+func (u *ui) onSignIn() {
+	if u.pass.Text == "" {
+		u.message = humanError(errNoPassword)
+		u.renderWindow()
+		return
+	}
+	pass := []byte(u.pass.Text)
+	u.pass.SetText("")
+	if f := u.afterSignIn; f != nil {
+		u.afterSignIn = nil
+		f(pass)
+	}
+}
+
+func (u *ui) cancelKeys() {
+	if u.setup {
+		u.go2(pageSetup)
+		return
+	}
+	u.go2(pageStatus)
+}
+
+func (u *ui) keysPage() fyne.CanvasObject {
+	top := vbox(u.steps(3), muted(fmt.Sprintf("Tick the keys ssh and git may use (up to %d) - %s", maxKeys, host(u.ksAddr))))
+	rows := container.NewVBox()
+	for i := range u.hemKeys {
+		if i > 0 {
+			rows.Add(widget.NewSeparator())
+		}
+		rows.Add(u.keyRow(i))
+	}
+	var list fyne.CanvasObject = layout.NewSpacer()
+	if u.busy && u.hemKeys == nil {
+		a := widget.NewActivity()
+		a.Start()
+		list = container.NewCenter(a)
+	} else if len(u.hemKeys) > 0 {
+		list = widget.NewCard("", "", rows)
+	}
+	add := widget.NewButtonWithIcon("New SSH key...", theme.ContentAddIcon(), func() {
+		u.keyName.SetText("")
+		u.page, u.message = pageNewKey, ""
+		u.renderWindow()
+		u.focus()
+	})
+	add.Importance = widget.LowImportance
+	if u.busy || u.hemKeys == nil {
+		add.Disable()
+	}
+	row := container.NewBorder(nil, nil, add, nil)
+	if s, _, _ := u.snapshot(); passwordAllowed(s) {
+		// How long the password typed here keeps the agent unlocked.
+		row = container.NewBorder(nil, nil, add, container.NewHBox(widget.NewLabel("Remember"), u.keepNow))
+	}
+	body := container.NewBorder(top, vbox(row, u.messageLabel()), nil, nil, container.NewVScroll(list))
+	u.useBtn = primary("", u.onUseKeys)
+	u.countTicked()
+	return frame(body, buttons(nil, widget.NewButton("Cancel", u.cancelKeys), u.useBtn))
+}
+
+// countTicked: the main button says how many keys it serves.
+func (u *ui) countTicked() {
+	n := 0
+	for _, k := range u.hemKeys {
+		if u.ticked[k.KID] {
+			n++
+		}
+	}
+	switch n {
+	case 1:
+		u.useBtn.SetText("Use 1 key")
+	default:
+		u.useBtn.SetText(fmt.Sprintf("Use %d keys", n))
+	}
+	if n == 0 || n > maxKeys || u.busy {
+		u.useBtn.Disable()
+	} else {
+		u.useBtn.Enable()
+	}
+}
+
+func (u *ui) keyRow(i int) fyne.CanvasObject {
+	k := u.hemKeys[i]
+	chk := widget.NewCheck("", nil)
+	chk.SetChecked(u.ticked[k.KID])
+	chk.OnChanged = func(on bool) { // after SetChecked: it calls OnChanged
+		u.ticked[k.KID] = on
+		u.countTicked()
+	}
+	label := strings.TrimSpace(oneLine(k.Label))
+	if label == "" {
+		label = "(no label)"
+	}
+	sub := "kid " + k.KID[:min(16, len(k.KID))] + "..."
+	if fp, err := fingerprint(k); err == nil {
+		sub = fp
+	}
+	fp := widget.NewLabelWithStyle(sub, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+	fp.Importance = widget.LowImportance
+	fp.SizeName = theme.SizeNameCaptionText
+	fp.Truncation = fyne.TextTruncateEllipsis
+	name := bold(label)
+	name.Truncation = fyne.TextTruncateEllipsis
+	text := container.New(layout.NewCustomPaddedVBoxLayout(-12), name, fp)
+	return container.NewBorder(nil, nil, chk, container.NewCenter(u.copyButton(k.KID)), text)
+}
+
+// copyButton: Copy, and a menu of what to copy or where to put the public key.
+func (u *ui) copyButton(kid string) *widget.Button {
+	var b *widget.Button
+	b = widget.NewButtonWithIcon("Copy", theme.MenuDropDownIcon(), func() {
+		m := fyne.NewMenu("",
+			fyne.NewMenuItem("Copy public key", func() { u.withPub(kid, u.copyPublic) }),
+			fyne.NewMenuItem("Copy as git signer", func() { u.withPub(kid, u.copySigner) }),
+			fyne.NewMenuItem("Copy fingerprint", func() { u.withPub(kid, u.copyFingerprint) }),
+			fyne.NewMenuItemSeparator(),
+			fyne.NewMenuItem("Save as .pub file...", func() { u.withPub(kid, u.savePub) }),
+			fyne.NewMenuItem("Add to ~/.ssh/authorized_keys", func() { u.withPub(kid, u.addAuthorized) }),
+		)
+		widget.ShowPopUpMenuAtRelativePosition(m, u.win.Canvas(), fyne.NewPos(0, b.Size().Height), b)
+	})
+	b.IconPlacement = widget.ButtonIconTrailingText
+	return b
+}
+
+// withPub runs f with the key once its public key is known - read from the
+// HEM first when the search did not return it (a keymgmt:use token).
+func (u *ui) withPub(kid string, f func(hemKey)) {
+	i := slicesIndex(u.hemKeys, kid)
+	if i < 0 {
+		return
+	}
+	if u.hemKeys[i].PubKey != nil {
+		f(u.hemKeys[i])
+		return
+	}
+	ks := u.ks
+	if ks == nil || u.busy {
+		return
+	}
+	u.busy, u.message = true, "Reading the public key..."
+	u.renderWindow()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		one := []hemKey{u.hemKeys[i]}
+		_, err := ks.complete(ctx, one)
+		fyne.Do(func() {
+			if u.ks != ks {
+				return
+			}
+			u.busy = false
+			switch {
+			case errors.Is(err, errPasswordNeeded):
+				back := u.page
+				u.signIn(func(pass []byte) {
+					u.ks.pass = pass
+					u.page = back
+					u.renderWindow()
+					u.withPub(kid, f)
+				})
+				return
+			case err != nil:
+				u.message = "Public key not read: " + keysError(err)
+				u.renderWindow()
+				return
+			}
+			u.hemKeys[i].PubKey = one[0].PubKey
+			if u.created != nil && u.created.KID == kid {
+				u.created.PubKey = one[0].PubKey
+			}
+			u.message = ""
+			u.renderWindow()
+			f(u.hemKeys[i])
+		})
+	}()
+}
+
+func slicesIndex(keys []hemKey, kid string) int {
+	for i, k := range keys {
+		if k.KID == kid {
+			return i
+		}
+	}
+	return -1
+}
+
+func (u *ui) say(msg string) {
+	u.message = msg
+	u.renderWindow()
+}
+
+func (u *ui) copyPublic(k hemKey) {
+	line, err := opensshLine(k)
+	if err != nil {
+		u.say("No public key: " + err.Error())
+		return
+	}
+	u.app.Clipboard().SetContent(line)
+	u.say("Public key of \"" + oneLine(k.Label) + "\" copied.")
+}
+
+// copySigner: a git allowed_signers line - the principal (git's user.email,
+// "*" when none is set) and the key, without its comment.
+func (u *ui) copySigner(k hemKey) {
+	pub, err := ssh.NewPublicKey(ed25519.PublicKey(k.PubKey))
+	if err != nil {
+		u.say("No public key: " + err.Error())
+		return
+	}
+	who := "*"
+	if out, err := exec.Command("git", "config", "--get", "user.email").Output(); err == nil {
+		if e := strings.TrimSpace(string(out)); e != "" {
+			who = e
+		}
+	}
+	u.app.Clipboard().SetContent(who + " " + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))))
+	u.say("allowed_signers line for " + who + " copied.")
+}
+
+func (u *ui) copyFingerprint(k hemKey) {
+	fp, err := fingerprint(k)
+	if err != nil {
+		u.say("No public key: " + err.Error())
+		return
+	}
+	u.app.Clipboard().SetContent(fp)
+	u.say("Fingerprint copied: " + fp)
+}
+
+func fingerprint(k hemKey) (string, error) {
+	if len(k.PubKey) != ed25519.PublicKeySize {
+		return "", errors.New("not read yet")
+	}
+	pub, err := ssh.NewPublicKey(ed25519.PublicKey(k.PubKey))
+	if err != nil {
+		return "", err
+	}
+	return ssh.FingerprintSHA256(pub), nil
+}
+
+func (u *ui) savePub(k hemKey) {
+	line, err := opensshLine(k)
+	if err != nil {
+		u.say("No public key: " + err.Error())
+		return
+	}
+	d := dialog.NewFileSave(func(w fyne.URIWriteCloser, err error) {
+		if err != nil || w == nil {
+			return
+		}
+		defer w.Close()
+		if _, err := w.Write([]byte(line + "\n")); err != nil {
+			u.say("Not saved: " + err.Error())
+			return
+		}
+		u.say("Saved as " + w.URI().Name() + ".")
+	}, u.win)
+	d.SetFileName(fileName(k.Label) + ".pub")
+	d.Resize(fyne.NewSize(winW-20, winH-20))
+	d.Show()
+}
+
+func fileName(label string) string {
+	f := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			return r
+		}
+		return '_'
+	}, strings.TrimSpace(label))
+	if f == "" {
+		return "hem-ssh-key"
+	}
+	return f
+}
+
+// addAuthorized appends the key to ~/.ssh/authorized_keys (made 0700 / 0600
+// when missing) unless it is there already.
+func (u *ui) addAuthorized(k hemKey) {
+	line, err := opensshLine(k)
+	if err != nil {
+		u.say("No public key: " + err.Error())
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		u.say("No home directory.")
+		return
+	}
+	dir := filepath.Join(home, ".ssh")
+	path := filepath.Join(dir, "authorized_keys")
+	old, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		u.say("authorized_keys not read: " + err.Error())
+		return
+	}
+	blob := strings.Fields(line)[1]
+	for _, l := range strings.Split(string(old), "\n") {
+		if f := strings.Fields(l); slicesContains(f, blob) {
+			u.say("Already in ~/.ssh/authorized_keys.")
+			return
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		u.say("Not added: " + err.Error())
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		u.say("Not added: " + err.Error())
+		return
+	}
+	defer f.Close()
+	var b bytes.Buffer
+	if len(old) > 0 && old[len(old)-1] != '\n' {
+		b.WriteByte('\n')
+	}
+	b.WriteString(line + "\n")
+	if _, err := f.Write(b.Bytes()); err != nil {
+		u.say("Not added: " + err.Error())
+		return
+	}
+	u.say("Added to ~/.ssh/authorized_keys - this computer accepts the key for ssh logins.")
+}
+
+func slicesContains(fs []string, s string) bool {
+	for _, f := range fs {
+		if f == s {
+			return true
+		}
+	}
+	return false
+}
+
+// onUseKeys: the keys ticked, in the list's order, are read, written to
+// chosen.toml and served; the login that read them unlocks the agent.
+func (u *ui) onUseKeys() {
+	s, _, _ := u.snapshot()
+	var picked []hemKey
+	for _, k := range u.hemKeys {
+		if u.ticked[k.KID] {
+			picked = append(picked, k)
+		}
+	}
+	if len(picked) == 0 || len(picked) > maxKeys || u.busy || u.ks == nil {
+		return
+	}
+	ks, addr := u.ks, u.ksAddr
+	keep := keepFor(u.keepNow.Selected)
+	u.busy, u.message = true, "Reading the chosen keys..."
+	u.renderWindow()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		tok, err := ks.complete(ctx, picked)
+		if errors.Is(err, errPasswordNeeded) {
+			fyne.Do(func() {
+				u.busy = false
+				u.signIn(func(pass []byte) {
+					u.ks.pass = pass
+					u.page = pageKeys
+					u.renderWindow()
+					u.onUseKeys()
+				})
+			})
+			return
+		}
+		msg := ""
+		switch {
+		case err != nil:
+			msg = "Keys not read: " + keysError(err)
+		default:
+			if err := writeChosen(s.Chosen, addr, picked); err != nil {
+				log.Printf("hem-ssh-agent-gui: writing %s: %v", s.Chosen, err)
+				msg = "The choice could not be saved."
+			} else if _, err := ask(ctx, u.control, Request{Op: "reload"}); err != nil {
+				msg = "Saved, but the agent did not take it: " + humanError(err)
+			} else {
+				msg = fmt.Sprintf("%d key(s) chosen - the agent serves them now.", len(picked))
+				// The password typed in this flow unlocks the agent too, as
+				// Unlock does (its time to live, Remember) - not asked again.
+				// Without one, the login that read the keys holds the scopes
+				// the agent signs with: handed over, the first ssh needs no
+				// second approval.
+				if len(ks.pass) > 0 && passwordAllowed(s) {
+					st := Status{URL: addr, TTL: s.TTL}
+					for _, k := range picked {
+						st.Keys = append(st.Keys, KeyInfo{Kid: k.KID, Comment: k.Label})
+					}
+					if _, err := u.login(st, slices.Clone(ks.pass), keep); err != nil {
+						log.Printf("hem-ssh-agent-gui: unlocking after Use keys: %v", err)
+					} else {
+						msg += " Unlocked."
+					}
+				} else if tok != "" {
+					if _, err := ask(ctx, u.control, Request{Op: "token", Build: currentBuild(), Token: tok, Source: ks.source()}); err != nil {
+						log.Printf("hem-ssh-agent-gui: the keys' token not handed over: %v", err)
+					} else {
+						msg += " Unlocked."
+					}
+				}
+			}
+		}
+		fyne.Do(func() {
+			u.busy = false
+			if err == nil && strings.HasSuffix(msg, ".") && !strings.HasPrefix(msg, "Saved,") && !strings.HasPrefix(msg, "The choice") {
+				u.go2(pageStatus)
+			}
+			u.say(msg)
+		})
+	}()
+}
+
+// keysError: humanError, plus what only the keys flow runs into.
+func keysError(err error) string {
+	switch {
+	case errors.Is(err, errNoSSHKeys):
+		return "The HEM has no SSH keys for this agent."
+	case errors.Is(err, errPasswordNeeded):
+		return "The HEM wants a login - sign in with the HEM password."
+	}
+	var he *hem.HemError
+	if errors.As(err, &he) && he.Status == 403 {
+		return "The HEM does not allow this with that login."
+	}
+	return humanError(err)
+}
+
+// --- New SSH key ---
+
+func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
+	items := [][2]fyne.CanvasObject{field("Name", u.keyName, "Shown in the list and in ssh-add -l")}
+	needPass := u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s)
+	if needPass {
+		items = append(items, field("Password", u.pass, ""))
+	}
+	info := container.NewBorder(nil, nil, widget.NewIcon(theme.InfoIcon()), nil, muted("Ed25519, made inside the HEM - it never leaves it. Ticked for use at once."))
+	body := vbox(heading("New SSH key"), form(items...), info, u.messageLabel())
+	var lead fyne.CanvasObject
+	if needPass && u.ks.phone {
+		lead = link("Approve on phone instead", func() { u.createKey(nil) })
+	}
+	b := primary("Create key", u.onCreateKey)
+	if u.busy {
+		b.Disable()
+	}
+	return frame(body, buttons(lead, widget.NewButton("Cancel", func() {
+		u.page, u.message = pageKeys, ""
+		u.renderWindow()
+	}), b))
+}
+
+func (u *ui) onCreateKey() {
+	s, _, _ := u.snapshot()
+	var pass []byte
+	if u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s) {
+		if u.pass.Text == "" && !u.ks.phone {
+			u.say(humanError(errNoPassword))
+			return
+		}
+		pass = []byte(u.pass.Text)
+	}
+	u.createKey(pass)
+}
+
+// createKey makes an Ed25519 key in the HEM (a keymgmt:gen token), its
+// description the SSH prefix the search looks for, then reads its public key.
+func (u *ui) createKey(pass []byte) {
+	name := strings.TrimSpace(u.keyName.Text)
+	if name == "" {
+		u.say("Give the key a name.")
+		return
+	}
+	if u.busy || u.ks == nil {
+		return
+	}
+	ks := u.ks
+	if len(pass) > 0 {
+		ks.pass = pass
+	}
+	u.pass.SetText("")
+	u.busy, u.message = true, "Making the key in the HEM..."
+	if len(ks.pass) == 0 && ks.phone {
+		u.message += " Approve on your phone."
+	}
+	u.renderWindow()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		k, err := ks.create(ctx, name)
+		if err == nil {
+			one := []hemKey{k}
+			if _, err = ks.complete(ctx, one); err == nil {
+				k = one[0]
+			}
+		}
+		fyne.Do(func() {
+			if u.ks != ks {
+				return
+			}
+			u.busy = false
+			if err != nil {
+				u.say("Key not made: " + keysError(err))
+				return
+			}
+			u.hemKeys = append(u.hemKeys, k)
+			sort.SliceStable(u.hemKeys, func(i, j int) bool { return u.hemKeys[i].Label < u.hemKeys[j].Label })
+			u.ticked[k.KID] = true
+			u.created = &k
+			u.page, u.message = pageCreated, ""
+			u.renderWindow()
+		})
+	}()
+}
+
+// --- Key created ---
+
+func (u *ui) createdPage() fyne.CanvasObject {
+	k := u.created
+	if k == nil {
+		return frame(layout.NewSpacer(), buttons(nil, primary("Done", func() { u.page = pageKeys; u.renderWindow() })))
+	}
+	ok := widget.NewIcon(theme.NewSuccessThemedResource(theme.ConfirmIcon()))
+	head := container.NewBorder(nil, nil, ok, nil,
+		container.New(layout.NewCustomPaddedVBoxLayout(-10),
+			wrapped(bold("\""+oneLine(k.Label)+"\" is ready")),
+			muted("Ticked in the list - Use keys serves it.")))
+	line, err := opensshLine(*k)
+	if err != nil {
+		line = "(public key not read)"
+	}
+	pub := widget.NewLabelWithStyle(line, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+	pub.Wrapping = fyne.TextWrapBreak
+	pub.SizeName = theme.SizeNameCaptionText
+	body := vbox(head, widget.NewSeparator(), bold("Public key"), widget.NewCard("", "", pub),
+		container.NewHBox(u.copyButton(k.KID)),
+		muted("GitHub: Settings > SSH and GPG keys > New SSH key - paste it as an Authentication key and again as a Signing key."),
+		u.messageLabel())
+	return frame(container.NewVScroll(body), buttons(nil, primary("Done", func() {
+		u.page, u.message = pageKeys, ""
+		u.renderWindow()
+	})))
+}

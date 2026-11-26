@@ -58,7 +58,7 @@ What it does:
   menu works, *Unlock...* and *Use password...* say to use `ssh-add -X` in a
   terminal instead.
 
-Flags: `-control`, `-config`, `-no-start`, `-theme auto|dark|light`, `-version`.
+Flags: `-control`, `-config`, `-no-start`, `-theme system|dark|light` (default: Settings → Appearance), `-version`.
 
 Linux (tested on Ubuntu 24.04 GNOME, Wayland session):
 

@@ -33,10 +33,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
-	"fyne.io/fyne/v2/widget"
 
 	hem "github.com/encedo/hem-sdk-go"
 )
@@ -60,11 +57,11 @@ var keepChoices = []struct {
 	label string
 	d     time.Duration
 }{
-	{"Do not remember the password", 0},
-	{"Remember the password for 15 minutes", 15 * time.Minute},
-	{"Remember the password for 1 hour", time.Hour},
-	{"Remember the password for 4 hours", 4 * time.Hour},
-	{"Remember the password until Lock", keepUntilLock},
+	{"Not at all", 0},
+	{"For 15 minutes", 15 * time.Minute},
+	{"For 1 hour", time.Hour},
+	{"For 4 hours", 4 * time.Hour},
+	{"Until Lock", keepUntilLock},
 }
 
 //go:embed icon.svg
@@ -116,36 +113,21 @@ type ui struct {
 	// desktops) - Fyne cannot open a window, so none is ever shown.
 	noGL bool
 
-	pass     *widget.Entry
-	remember *widget.Select
-	info     *widget.Label
-	// message: the outcome of the last Unlock, under the state; it replaces
-	// the one before and goes when the window is shown again (UI goroutine).
-	message string
-	unlock  *widget.Button
-	lockBtn *widget.Button
-	// addr: the HEM's address - the agent's, or typed for Choose keys;
-	// addrShown is what was last put there, so a typed one is not overwritten.
-	addr      *widget.Entry
-	addrShown string
-	keysBtn   *widget.Button
-	phoneBtn  *widget.Button
-	busy      bool // Choose keys is listing (UI goroutine)
+	winState // the window's pages (pages.go)
 }
 
 func main() {
 	control := flag.String("control", defaultControl, "the agent's control channel (pipe or socket)")
 	config := flag.String("config", "", "the agent's configuration file, passed on when this window starts the agent")
 	noStart := flag.Bool("no-start", false, "never start the agent; only follow one that runs")
-	themeName := flag.String("theme", "auto", "auto, dark or light")
+	themeFlag := flag.String("theme", "", "system, dark or light (default: the choice made in Settings)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
 		return
 	}
-	th, err := themeFor(*themeName)
-	if err != nil {
+	if _, err := themeFor(*themeFlag); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
@@ -155,6 +137,14 @@ func main() {
 	noGL := !openGLAvailable()
 
 	a := app.NewWithID(appID)
+	name := *themeFlag
+	if name == "" {
+		name = a.Preferences().StringWithFallback(prefTheme, "system")
+	}
+	th, err := themeFor(name)
+	if err != nil {
+		th = encedoTheme{} // a stored value this build does not know
+	}
 	a.Settings().SetTheme(th)
 	icon := fyne.NewStaticResource("icon.svg", iconSVG)
 	a.SetIcon(icon)
@@ -239,57 +229,6 @@ func agentArgs(config, control string) []string {
 	return args
 }
 
-// build makes the unlock window. With a tray it is shown from the tray and
-// hidden, not closed, so the application keeps running; without one (yet) it
-// is the application (closeWindow).
-func (u *ui) build() {
-	u.win = u.app.NewWindow(windowTitle)
-	u.win.SetIcon(fyne.NewStaticResource("icon.png", iconPNG))
-	u.pass = widget.NewPasswordEntry()
-	u.pass.SetPlaceHolder("HEM password")
-	labels := make([]string, len(keepChoices))
-	for i, c := range keepChoices {
-		labels[i] = c.label
-	}
-	u.remember = widget.NewSelect(labels, func(label string) {
-		u.app.Preferences().SetInt(prefKeepFor, int(keepFor(label)/time.Second))
-	})
-	u.remember.SetSelected(keepLabel(u.savedKeepFor()))
-	hint := widget.NewLabel("Remembering keeps a session secret made from the password in this window (a HEM restart ends it) and renews the agent's token by itself until the time is up. Otherwise unlock again when the token expires.")
-	hint.Wrapping = fyne.TextWrapWord
-	hint.Importance = widget.LowImportance
-	u.info = widget.NewLabel("")
-	u.info.Wrapping = fyne.TextWrapWord
-	// The window never changes size (owner: constant width and height): the
-	// state and messages scroll inside a box of six lines.
-	infoBox := container.NewVScroll(u.info)
-	infoBox.SetMinSize(fyne.NewSize(0, widget.NewLabel("1\n2\n3\n4\n5\n6").MinSize().Height))
-	// "with password": beside Unlock by phone, a bare "Unlock" was taken for the phone's
-	u.unlock = widget.NewButton("Unlock with password", u.onUnlock)
-	u.unlock.Importance = widget.HighImportance
-	u.lockBtn = widget.NewButton("Lock", u.onLock)
-	// Enter: Unlock, or - not set up yet - Choose keys.
-	u.pass.OnSubmitted = func(string) {
-		if s, seen, _ := u.snapshot(); seen && !canUnlock(s) && canChoose(s) {
-			u.onChooseKeys()
-			return
-		}
-		u.onUnlock()
-	}
-	// Always shown (owner): the configuration's address greyed out, or the
-	// one to list keys from.
-	u.addr = widget.NewEntry()
-	u.addr.SetPlaceHolder("HEM address: https://...")
-	u.keysBtn = widget.NewButton("Choose keys...", u.onChooseKeys)
-	u.phoneBtn = widget.NewButton("Unlock by phone", u.onUnlockPhone)
-	u.win.SetContent(container.NewVBox(infoBox, u.addr, u.pass, u.remember, hint,
-		container.NewGridWithColumns(2, u.lockBtn, u.unlock),
-		container.NewGridWithColumns(2, u.phoneBtn, u.keysBtn)))
-	u.win.SetFixedSize(true) // a small dialog: no maximise, no resize
-	u.win.Resize(fyne.NewSize(400, 0))
-	u.win.SetCloseIntercept(u.closeWindow)
-}
-
 // savedKeepFor: the remember choice from the preferences; the old check box
 // (until Lock) when there is none yet.
 func (u *ui) savedKeepFor() time.Duration {
@@ -319,28 +258,6 @@ func keepLabel(d time.Duration) string {
 		}
 	}
 	return keepChoices[0].label
-}
-
-func (u *ui) present() {
-	if u.noGL {
-		u.notify("No window", noWindowHelp)
-		return
-	}
-	if u.win == nil {
-		// Made only now: Fyne applies a settings change (any Fyne app's first
-		// start touches its settings directory) to every window, and on
-		// Windows a window that was never shown crashes it (setDarkMode on a
-		// nil native window).
-		u.build()
-	}
-	u.message = ""
-	u.renderWindow()
-	// Centred - otherwise left to the window manager. A no-op on native
-	// Wayland, where the window cannot place or raise itself (gui/README.md).
-	u.win.CenterOnScreen()
-	u.win.Show()
-	u.win.RequestFocus()
-	u.win.Canvas().Focus(u.pass)
 }
 
 // do runs f on the UI goroutine; directly when there is no UI (the live test).
@@ -705,119 +622,6 @@ func (u *ui) canLock(s Status, seen bool) bool {
 	return seen && (s.ExpiresAt > 0 || s.Pending != nil || s.Kept || u.remembering())
 }
 
-func (u *ui) renderMenu() {
-	if u.desk == nil {
-		return
-	}
-	s, seen, down := u.snapshot()
-	state := fyne.NewMenuItem(u.stateLine(), nil)
-	state.Disabled = true
-	items := []*fyne.MenuItem{state, fyne.NewMenuItemSeparator()}
-	if down != "" && u.agentArgs != nil {
-		items = append(items, fyne.NewMenuItem("Start the agent", u.onStartAgent))
-	}
-	if seen && s.Auth == "remote+password" && s.Pending != nil && !s.Pending.Password {
-		// No phone at hand: stop asking it, unlock with the password instead.
-		items = append(items, fyne.NewMenuItem("Use password...", u.onUsePassword))
-	}
-	// One item that follows the state (owner): Lock while there is something
-	// to lock - a token, a wait (it cancels), a kept or remembered secret -
-	// otherwise Unlock... when that does something.
-	switch {
-	case seen && s.State == "unconfigured" && canChoose(s):
-		items = append(items, fyne.NewMenuItem("Choose keys...", u.present))
-	case u.canLock(s, seen):
-		items = append(items, fyne.NewMenuItem("Lock", u.onLock))
-	case seen && canUnlock(s):
-		items = append(items, fyne.NewMenuItem("Unlock...", u.present))
-	}
-	// Show: the window at any time, also while unlocked (state, Lock).
-	items = append(items, fyne.NewMenuItem("Show", u.present), fyne.NewMenuItem("Show log", u.onLog))
-	// Fyne adds Quit only to the first tray menu it renders, not to the ones
-	// set later: so here, every time.
-	quit := fyne.NewMenuItem("Quit", u.app.Quit)
-	quit.IsQuit = true
-	items = append(items, fyne.NewMenuItemSeparator(), quit)
-	if u.menu == nil {
-		u.menu = fyne.NewMenu(windowTitle)
-	}
-	u.menu.Items = items
-	u.desk.SetSystemTrayMenu(u.menu)
-}
-
-func (u *ui) renderWindow() {
-	if u.info == nil {
-		return
-	}
-	s, seen, _ := u.snapshot()
-	text := u.stateLine()
-	if seen && s.URL != "" {
-		text += "\n" + s.URL
-	}
-	for _, k := range s.Keys {
-		text += "\n• " + k.Comment
-	}
-	if u.message != "" {
-		text += "\n\n" + u.message
-	}
-	u.info.SetText(text)
-	// The address: the agent's, unless the person has typed another one.
-	if u.addr.Text == u.addrShown && s.URL != u.addrShown {
-		u.addr.SetText(s.URL)
-		u.addrShown = s.URL
-	}
-	enable(u.addr, seen && !s.URLFixed && canChoose(s) && !u.busy)
-	enable(u.unlock, seen && canUnlock(s))
-	enable(u.remember, seen && canUnlock(s))
-	// The password also lists the keys (Choose keys), so not only to unlock.
-	enable(u.pass, seen && passwordAllowed(s) && (canUnlock(s) || canChoose(s)))
-	enable(u.lockBtn, u.canLock(s, seen))
-	enable(u.keysBtn, seen && canChoose(s) && !u.busy)
-	enable(u.phoneBtn, seen && canUnlockPhone(s))
-}
-
-func enable(w fyne.Disableable, on bool) {
-	if on {
-		w.Enable()
-	} else {
-		w.Disable()
-	}
-}
-
-func (u *ui) onUnlock() {
-	s, seen, _ := u.snapshot()
-	if !seen || !passwordAllowed(s) || !canUnlock(s) {
-		return // the button is disabled then
-	}
-	if u.pass.Text == "" {
-		u.message = humanError(errNoPassword)
-		u.renderWindow()
-		return
-	}
-	pass := []byte(u.pass.Text)
-	keep := keepFor(u.remember.Selected)
-	u.pass.SetText("")
-	u.unlock.Disable()
-	u.message = ""
-	u.info.SetText("Logging in to the HEM...")
-	go func() {
-		exp, err := u.login(s, pass, keep)
-		fyne.Do(func() {
-			if err != nil {
-				u.message = "Not unlocked: " + humanError(err)
-				u.renderWindow()
-				return
-			}
-			u.win.Hide()
-			if keep != 0 {
-				u.notify("Unlocked", "Signing "+u.rememberedUntil()+"; the token is renewed by this window.")
-			} else {
-				u.notify("Unlocked", "Signing until "+exp.Format("15:04"))
-			}
-		})
-	}()
-}
-
 // login gets a token for every key the agent serves and hands it over. With
 // keep 0 the session secret is dropped at once and nothing here can mint
 // another; otherwise it is kept for keep (keepUntilLock: until Lock) and the
@@ -916,188 +720,6 @@ func (u *ui) onUsePassword() {
 			u.do(func() { u.notify("The phone is still asked", msg) })
 		}
 	}()
-}
-
-// onUnlockPhone: the agent asks the phone for a token now, so that the next
-// ssh does not wait for it (remote modes).
-func (u *ui) onUnlockPhone() {
-	u.phoneBtn.Disable()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, err := ask(ctx, u.control, Request{Op: "unlock_phone"})
-		u.do(func() {
-			if err != nil {
-				u.message = "Not asked: " + humanError(err)
-			} else {
-				u.message = "Approve on your phone."
-			}
-			u.renderWindow()
-		})
-	}()
-}
-
-// onChooseKeys finds the HEM's SSH keys - without a login when the HEM
-// allows it, otherwise with the password typed or approved on the phone -
-// and lets the person pick the ones to serve.
-func (u *ui) onChooseKeys() {
-	s, seen, _ := u.snapshot()
-	if !seen || !canChoose(s) || u.busy {
-		return
-	}
-	addr := strings.TrimSpace(u.addr.Text)
-	if s.URLFixed {
-		addr = s.URL
-	}
-	if !isHTTPS(addr) {
-		u.message = "The HEM address must start with https://"
-		u.renderWindow()
-		return
-	}
-	var pass []byte
-	if passwordAllowed(s) && u.pass.Text != "" {
-		pass = []byte(u.pass.Text)
-	}
-	u.pass.SetText("")
-	ks := newKeySession(addr, pass, s.Auth == "remote" || s.Auth == "remote+password")
-	u.busy = true
-	u.message = ""
-	u.renderWindow()
-	u.info.SetText("Looking for the HEM's SSH keys...")
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		keys, err := ks.search(ctx)
-		fyne.Do(func() {
-			if err != nil {
-				ks.close()
-				u.busy = false
-				u.message = "Keys not listed: " + keysError(err)
-				u.renderWindow()
-				return
-			}
-			u.pickKeys(ks, addr, s, keys)
-		})
-	}()
-}
-
-// keysError: humanError, plus what only Choose keys runs into.
-func keysError(err error) string {
-	switch {
-	case errors.Is(err, errNoSSHKeys):
-		return "The HEM has no SSH keys for this agent."
-	case errors.Is(err, errPasswordNeeded):
-		return "The HEM wants a login - type the HEM password and choose again."
-	}
-	return humanError(err)
-}
-
-// pickKeys: the list, at most maxKeys ticked; the keys served now are ticked
-// to start with when they are from this HEM. ks is closed when it ends.
-func (u *ui) pickKeys(ks *keySession, addr string, s Status, keys []hemKey) {
-	byLabel := make(map[string]hemKey, len(keys))
-	labels := make([]string, len(keys))
-	served := map[string]bool{}
-	if addr == s.URL {
-		for _, k := range s.Keys {
-			served[k.Kid] = true
-		}
-	}
-	var ticked []string
-	for i, k := range keys {
-		labels[i] = choiceLabel(k)
-		byLabel[labels[i]] = k
-		if served[k.KID] {
-			ticked = append(ticked, labels[i])
-		}
-	}
-	list := widget.NewCheckGroup(labels, nil)
-	list.SetSelected(ticked)
-	note := widget.NewLabel(fmt.Sprintf("Up to %d keys; ssh and git offer them in this order.", maxKeys))
-	note.Wrapping = fyne.TextWrapWord
-	note.Importance = widget.LowImportance
-	content := container.NewBorder(note, nil, nil, nil, container.NewVScroll(list))
-	d := dialog.NewCustomConfirm("Choose keys", "Use these", "Cancel", content, func(ok bool) {
-		var picked []hemKey
-		for _, l := range labels { // the list's order, not the order of the ticks
-			for _, t := range list.Selected {
-				if t == l {
-					picked = append(picked, byLabel[l])
-				}
-			}
-		}
-		switch {
-		case !ok:
-			u.message = ""
-		case len(picked) == 0:
-			u.message = "No key chosen - nothing changed."
-		case len(picked) > maxKeys:
-			u.message = fmt.Sprintf("At most %d keys - nothing changed.", maxKeys)
-		default:
-			u.saveChoice(ks, s.Chosen, addr, picked)
-			return
-		}
-		ks.close()
-		u.busy = false
-		u.renderWindow()
-	}, u.win)
-	// Inside the window, which keeps its size.
-	cs := u.win.Canvas().Size()
-	d.Resize(fyne.NewSize(cs.Width-24, cs.Height-24))
-	d.Show()
-}
-
-// saveChoice reads the public keys the search left out (a login for the keys
-// picked), writes chosen.toml and has the agent read it.
-func (u *ui) saveChoice(ks *keySession, path, addr string, keys []hemKey) {
-	u.info.SetText("Reading the chosen keys...")
-	go func() {
-		defer ks.close()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		msg := ""
-		if tok, err := ks.complete(ctx, keys); err != nil {
-			msg = "Keys not read: " + keysError(err)
-		} else if err := writeChosen(path, addr, keys); err != nil {
-			log.Printf("hem-ssh-agent-gui: writing %s: %v", path, err)
-			msg = "The choice could not be saved."
-		} else if _, err := ask(ctx, u.control, Request{Op: "reload"}); err != nil {
-			msg = "Saved, but the agent did not take it: " + humanError(err)
-		} else {
-			msg = fmt.Sprintf("%d key(s) chosen - the agent serves them now.", len(keys))
-			// The login that read the keys holds the scopes the agent signs
-			// with: handed over, the first ssh needs no second approval.
-			// Refused (expired, keys fixed in the configuration): the agent
-			// stays locked, as before.
-			if tok != "" {
-				if _, err := ask(ctx, u.control, Request{Op: "token", Build: currentBuild(), Token: tok, Source: ks.source()}); err != nil {
-					log.Printf("hem-ssh-agent-gui: the keys' token not handed over: %v", err)
-				} else {
-					msg += " Unlocked."
-				}
-			}
-		}
-		u.do(func() {
-			u.busy = false
-			u.message = msg
-			u.renderWindow()
-		})
-	}()
-}
-
-// closeWindow: hidden, not closed (the tray keeps the application); without a
-// tray (yet) the window is the application and closing it quits. Closed
-// while a sign waits for the password: that sign ends unsigned at once, as
-// with Lock, instead of waiting out its time.
-func (u *ui) closeWindow() {
-	if !u.trayUp {
-		u.app.Quit()
-		return
-	}
-	u.win.Hide()
-	if s, seen, _ := u.snapshot(); seen && s.Pending != nil && s.Pending.Password {
-		u.onLock()
-	}
 }
 
 // onLock locks the agent and forgets a remembered password.

@@ -151,6 +151,21 @@ func (k *keySession) complete(ctx context.Context, keys []hemKey) (string, error
 	return tok, nil
 }
 
+// create makes an Ed25519 key in the HEM with a keymgmt:gen token; its
+// description is the prefix the search looks for (sshDescrPrefix), so the
+// new key is listed as an SSH key. The public key is read by complete.
+func (k *keySession) create(ctx context.Context, label string) (hemKey, error) {
+	tok, err := k.token(ctx, []string{"keymgmt:gen"})
+	if err != nil {
+		return hemKey{}, err
+	}
+	kid, err := k.c.CreateKey(ctx, tok, label, "ED25519", []byte(sshDescrPrefix), "")
+	if err != nil {
+		return hemKey{}, err
+	}
+	return hemKey{KID: strings.ToLower(kid), Label: label}, nil
+}
+
 // source: how this session's tokens were obtained, as the agent reports it.
 func (k *keySession) source() string {
 	if len(k.pass) > 0 {

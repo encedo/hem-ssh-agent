@@ -42,6 +42,24 @@ func themeFor(name string) (encedoTheme, error) {
 
 var _ fyne.Theme = encedoTheme{}
 
+// prefTheme: the Appearance chosen in Settings ("system", "light", "dark");
+// -theme, when given, wins for that run.
+const prefTheme = "theme"
+
+var themeLabels = []string{"System", "Light", "Dark"}
+
+func themeName(label string) string { return strings.ToLower(label) }
+
+func themeLabel(name string) string {
+	switch strings.ToLower(name) {
+	case "light":
+		return "Light"
+	case "dark":
+		return "Dark"
+	}
+	return "System"
+}
+
 var (
 	lightPalette = palette{
 		ground:  rgb(0xF1, 0xF4, 0xF3),
