@@ -159,7 +159,11 @@ async fn reload_serves_the_new_choice() {
                 public: KeyData::Ed25519(Ed25519PublicKey([7; 32])),
                 comment: "chosen".into(),
             };
-            Ok(Served::new(Some(hem), vec![key], "https://127.0.0.1:9").fixed(false, false, Some("chosen.toml".into())))
+            // The window's Settings chose the phone, the password as the fallback.
+            let auth = Auth::Remote { uv: None, timeout: std::time::Duration::from_secs(1), password: Some(120) };
+            Ok(Served::new(Some(hem), vec![key], "https://127.0.0.1:9")
+                .fixed(false, false, Some("chosen.toml".into()))
+                .with_auth(auth, false, false))
         })
     };
     let first = Served::new(None, Vec::new(), "").fixed(false, false, Some("chosen.toml".into()));
@@ -198,6 +202,9 @@ async fn reload_serves_the_new_choice() {
             break event;
         }
     };
-    assert_eq!((event.state.as_str(), event.keys.len(), event.url.as_str()), ("locked", 1, "https://127.0.0.1:9"));
+    // reload brings the approval and the lifetime too (started: password, 60 s).
+    assert_eq!((event.state.as_str(), event.keys.len(), event.url.as_str()), ("ready", 1, "https://127.0.0.1:9"));
+    assert_eq!((event.auth.as_str(), event.ttl), ("remote+password", Some(120)));
+    assert!(!event.auth_fixed && !event.ttl_fixed);
     assert_eq!(event.keys[0].comment, "chosen");
 }

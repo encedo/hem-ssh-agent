@@ -167,7 +167,8 @@ pub struct Status {
     /// `locked` (password mode, no token and no session secret), `ready`, or
     /// `waiting` (a token is being approved on the phone).
     pub state: String,
-    /// `password`, `remote` or `remote+password` (the configuration's `auth`).
+    /// `password`, `remote` or `remote+password` (the configuration's `auth`,
+    /// else the window's choice).
     pub auth: String,
     /// The HEM's address (the configuration's `url`): where the window logs in.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -203,6 +204,12 @@ pub struct Status {
     /// beside the configuration), unless the configuration fixes both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen: Option<String>,
+    /// The configuration file names `auth` / `ttl`: the window's Settings
+    /// shows them and does not offer to change them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auth_fixed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ttl_fixed: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -422,6 +429,8 @@ mod tests {
                 url_fixed: false,
                 keys_fixed: false,
                 chosen: None,
+                auth_fixed: false,
+                ttl_fixed: false,
             },
         };
         assert_eq!(

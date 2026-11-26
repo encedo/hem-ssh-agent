@@ -19,11 +19,13 @@
 //! pubkey = "ssh-ed25519 AAAA... label"   # the output of `hem-ssh-agent pubkey`
 //! ```
 //!
-//! `url` and `[[key]]` fix the HEM and the keys. Either may be left out: the
-//! window then lets the person enter the address and pick keys from the
-//! HEM's list, and writes that choice to `chosen.toml` beside this file (same
-//! `url` / `[[key]]` shape), which the agent reads at start and on the
-//! control channel's `reload`. What this file names always wins.
+//! `url`, `[[key]]`, `auth` and `ttl` fix the HEM, the keys, how tokens are
+//! approved and their lifetime. Any may be left out: the window then lets the
+//! person enter the address, pick keys from the HEM's list and choose the
+//! approval and the lifetime in its Settings, and writes that choice to
+//! `chosen.toml` beside this file (the same `url` / `auth` / `ttl` /
+//! `[[key]]` shape), which the agent reads at start and on the control
+//! channel's `reload`. What this file names always wins.
 
 use std::path::{Path, PathBuf};
 
@@ -71,12 +73,15 @@ pub struct Config {
     /// Absent: the window's choice (`chosen.toml`).
     #[serde(default)]
     pub url: Option<String>,
+    /// Absent: the window's choice, else `password`.
     #[serde(default)]
-    pub auth: AuthMode,
+    pub auth: Option<AuthMode>,
     #[serde(default)]
     pub uv: UvSetting,
-    #[serde(default = "default_ttl")]
-    pub ttl: u32,
+    /// The token lifetime with the password, seconds. Absent: the window's
+    /// choice, else `DEFAULT_TTL`.
+    #[serde(default)]
+    pub ttl: Option<u32>,
     /// Remote: how long to wait for the phone, in seconds (sshd waits 120 s
     /// for a login by default).
     #[serde(default = "default_approve_timeout")]
@@ -94,9 +99,11 @@ pub struct Config {
     pub keys: Vec<KeyConfig>,
 }
 
-fn default_ttl() -> u32 {
-    300
-}
+/// The token lifetime when neither the configuration nor the window names one.
+pub const DEFAULT_TTL: u32 = 300;
+
+/// The longest token the HEM issues: 12 h (firmware DEV-519).
+pub const MAX_TTL: u32 = 12 * 3600;
 
 fn default_approve_timeout() -> u32 {
     90
@@ -132,6 +139,11 @@ impl Default for Config {
 pub struct Chosen {
     #[serde(default)]
     pub url: Option<String>,
+    /// The window's Settings: how tokens are approved, their lifetime.
+    #[serde(default)]
+    pub auth: Option<AuthMode>,
+    #[serde(default)]
+    pub ttl: Option<u32>,
     #[serde(default, rename = "key")]
     pub keys: Vec<KeyConfig>,
 }
@@ -156,8 +168,12 @@ pub fn load_chosen(path: &Path) -> Result<Chosen, String> {
 pub struct Merged {
     pub url: Option<String>,
     pub keys: Vec<KeyConfig>,
+    pub auth: AuthMode,
+    pub ttl: u32,
     pub url_fixed: bool,
     pub keys_fixed: bool,
+    pub auth_fixed: bool,
+    pub ttl_fixed: bool,
 }
 
 /// The chosen keys count only with the address they were picked from: an
@@ -174,7 +190,16 @@ pub fn merge(cfg: &Config, chosen: &Chosen) -> Merged {
     } else {
         Vec::new()
     };
-    Merged { url, keys, url_fixed, keys_fixed }
+    Merged {
+        url,
+        keys,
+        auth: cfg.auth.or(chosen.auth).unwrap_or_default(),
+        ttl: cfg.ttl.or(chosen.ttl).unwrap_or(DEFAULT_TTL),
+        url_fixed,
+        keys_fixed,
+        auth_fixed: cfg.auth.is_some(),
+        ttl_fixed: cfg.ttl.is_some(),
+    }
 }
 
 impl KeyConfig {
@@ -205,9 +230,9 @@ mod tests {
             "url = \"https://x\"\nauth = \"remote\"\n[[key]]\nkid = \"9904cd6be703202a186dd8a2d1bfdb74\"\npubkey = \"{LINE}\"\n"
         ))
         .unwrap();
-        assert_eq!(c.auth, AuthMode::Remote);
+        assert_eq!(c.auth, Some(AuthMode::Remote));
         assert_eq!(c.uv, UvSetting::Bio);
-        assert_eq!(c.ttl, 300);
+        assert_eq!(c.ttl, None);
         assert_eq!(c.approve_timeout, 90);
         let k = c.keys[0].agent_key().unwrap();
         assert_eq!(k.comment, "hem-ssh-agent live test");
@@ -222,13 +247,13 @@ mod tests {
         assert!(bad_line.agent_key().is_err());
         assert!(toml::from_str::<Config>("url = \"x\"\nauth = \"telepathy\"").is_err());
         let both: Config = toml::from_str("url = \"x\"\nauth = \"remote+password\"").unwrap();
-        assert_eq!(both.auth, AuthMode::RemotePassword);
+        assert_eq!(both.auth, Some(AuthMode::RemotePassword));
     }
 
     #[test]
     fn the_configuration_wins_over_the_choice() {
         let key = |kid: &str| KeyConfig { kid: kid.into(), pubkey: LINE.into() };
-        let chosen = Chosen { url: Some("https://a".into()), keys: vec![key("c")] };
+        let chosen = Chosen { url: Some("https://a".into()), keys: vec![key("c")], ..Chosen::default() };
         // Nothing in the file: the window's choice.
         let m = merge(&Config::default(), &chosen);
         assert_eq!((m.url.as_deref(), m.keys.clone(), m.url_fixed, m.keys_fixed), (Some("https://a"), vec![key("c")], false, false));
@@ -246,6 +271,18 @@ mod tests {
         // Nothing chosen, nothing configured.
         let m = merge(&Config::default(), &Chosen::default());
         assert_eq!((m.url, m.keys.len()), (None, 0));
-        assert!(toml::from_str::<Chosen>("url = \"x\"\nauth = \"remote\"").is_err());
+        assert!(toml::from_str::<Chosen>("url = \"x\"\nuv = \"pin\"").is_err());
+    }
+
+    #[test]
+    fn auth_and_ttl_from_the_window_unless_configured() {
+        let chosen: Chosen = toml::from_str("auth = \"remote+password\"\nttl = 900").unwrap();
+        let m = merge(&Config::default(), &chosen);
+        assert_eq!((m.auth, m.ttl, m.auth_fixed, m.ttl_fixed), (AuthMode::RemotePassword, 900, false, false));
+        let cfg: Config = toml::from_str("auth = \"password\"\nttl = 60").unwrap();
+        let m = merge(&cfg, &chosen);
+        assert_eq!((m.auth, m.ttl, m.auth_fixed, m.ttl_fixed), (AuthMode::Password, 60, true, true));
+        let m = merge(&Config::default(), &Chosen::default());
+        assert_eq!((m.auth, m.ttl), (AuthMode::Password, DEFAULT_TTL));
     }
 }

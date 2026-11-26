@@ -152,18 +152,41 @@ func (k *keySession) complete(ctx context.Context, keys []hemKey) (string, error
 }
 
 // create makes an Ed25519 key in the HEM with a keymgmt:gen token; its
-// description is the prefix the search looks for (sshDescrPrefix), so the
-// new key is listed as an SSH key. The public key is read by complete.
+// description starts with the prefix the search looks for (newKeyDescr), so
+// the new key is listed as an SSH key. The public key is read by complete.
 func (k *keySession) create(ctx context.Context, label string) (hemKey, error) {
 	tok, err := k.token(ctx, []string{"keymgmt:gen"})
 	if err != nil {
 		return hemKey{}, err
 	}
-	kid, err := k.c.CreateKey(ctx, tok, label, "ED25519", []byte(sshDescrPrefix), "")
+	kid, err := k.c.CreateKey(ctx, tok, label, "ED25519", newKeyDescr(label), "")
 	if err != nil {
 		return hemKey{}, err
 	}
 	return hemKey{KID: strings.ToLower(kid), Label: label}, nil
+}
+
+// maxLabel: a key label is 1..64 printable ASCII characters (keymgmt/create,
+// HEM API reference 1.3.x).
+const maxLabel = 64
+
+func validLabel(s string) bool {
+	if len(s) == 0 || len(s) > maxLabel {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// newKeyDescr: the description of a key made in the window - the SSH prefix,
+// a colon and the label (owner, 2026-11-26): "ETSSSH:<label>", at most 71 B
+// of the 128 the HEM takes.
+func newKeyDescr(label string) []byte {
+	return []byte(sshDescrPrefix + ":" + label)
 }
 
 // source: how this session's tokens were obtained, as the agent reports it.
@@ -209,7 +232,11 @@ func oneLine(s string) string {
 }
 
 type chosenFile struct {
-	URL  string      `toml:"url"`
+	URL string `toml:"url,omitempty"`
+	// Settings: how tokens are approved (password | remote |
+	// remote+password) and their lifetime with the password, seconds.
+	Auth string      `toml:"auth,omitempty"`
+	TTL  int         `toml:"ttl,omitzero"`
 	Keys []chosenKey `toml:"key"`
 }
 
@@ -218,13 +245,28 @@ type chosenKey struct {
 	PubKey string `toml:"pubkey"`
 }
 
-const chosenHeader = "# Written by the HEM SSH agent window (Choose keys): the HEM and the keys\n" +
-	"# the agent serves where its configuration file does not name them.\n\n"
+const chosenHeader = "# Written by the HEM SSH agent window (Choose keys, Settings): the HEM, the\n" +
+	"# keys, how tokens are approved and their lifetime, where the agent's\n" +
+	"# configuration file does not name them.\n\n"
 
-// writeChosen replaces chosen.toml at path in one step (a reader never sees
-// half a file).
+// readChosen: the choice written before; none yet when the file is not there.
+func readChosen(path string) (chosenFile, error) {
+	var f chosenFile
+	_, err := toml.DecodeFile(path, &f)
+	if errors.Is(err, os.ErrNotExist) {
+		return chosenFile{}, nil
+	}
+	return f, err
+}
+
+// writeChosen sets the HEM and its keys in chosen.toml; the Settings
+// choice (auth, ttl) in it stays.
 func writeChosen(path, url string, keys []hemKey) error {
-	f := chosenFile{URL: url}
+	f, err := readChosen(path)
+	if err != nil {
+		f = chosenFile{} // unreadable: written anew
+	}
+	f.URL, f.Keys = url, nil
 	for _, k := range keys {
 		line, err := opensshLine(k)
 		if err != nil {
@@ -232,6 +274,23 @@ func writeChosen(path, url string, keys []hemKey) error {
 		}
 		f.Keys = append(f.Keys, chosenKey{KID: k.KID, PubKey: line})
 	}
+	return saveChosen(path, f)
+}
+
+// writeChosenAuth sets how tokens are approved and their lifetime (ttl 0:
+// the agent's default); the HEM and the keys in chosen.toml stay.
+func writeChosenAuth(path, auth string, ttl int) error {
+	f, err := readChosen(path)
+	if err != nil {
+		return err // the keys in it would be lost
+	}
+	f.Auth, f.TTL = auth, ttl
+	return saveChosen(path, f)
+}
+
+// saveChosen replaces chosen.toml at path in one step (a reader never sees
+// half a file).
+func saveChosen(path string, f chosenFile) error {
 	var b bytes.Buffer
 	b.WriteString(chosenHeader)
 	if err := toml.NewEncoder(&b).Encode(f); err != nil {

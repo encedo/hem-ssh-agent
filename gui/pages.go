@@ -65,6 +65,8 @@ type winState struct {
 	pass     *widget.Entry
 	remember *widget.Select // Settings: the default how long to remember
 	keepNow  *widget.Select // Unlock, Keys: this time (starts at the default)
+	approval *widget.Select // Settings: how tokens are approved (auth)
+	lifetime *widget.Select // Settings: the token lifetime with the password (ttl)
 	look     *widget.Select // Appearance: System, Light, Dark
 	addr     *widget.Entry
 	keyName  *widget.Entry
@@ -105,6 +107,12 @@ func (u *ui) build() {
 	})
 	u.remember.SetSelected(keepLabel(u.savedKeepFor()))
 	u.keepNow = widget.NewSelect(labels, nil)
+	u.approval = widget.NewSelect(approvalLabels, func(string) {
+		if u.page == pageSettings {
+			u.renderWindow() // the lifetime counts only with the password
+		}
+	})
+	u.lifetime = widget.NewSelect(nil, nil)
 	// OnChanged only after SetSelected (which calls it): a theme set here, on
 	// a window not shown yet, crashes Fyne (it applies the theme to every
 	// window, this one without its native window - macOS and Windows).
@@ -161,6 +169,14 @@ func (u *ui) go2(p page) {
 	}
 	if p == pageUnlock && p != u.page {
 		u.keepNow.SetSelected(keepLabel(u.savedKeepFor()))
+	}
+	if p == pageSettings && p != u.page {
+		// What the agent uses now; changed only by Save.
+		s, _, _ := u.snapshot()
+		u.addr.SetText(s.URL)
+		u.approval.SetSelected(approvalLabel(s.Auth))
+		u.lifetime.Options = lifetimeOptions(s.TTL)
+		u.lifetime.SetSelected(lifetimeLabel(s.TTL))
 	}
 	u.page, u.message = p, ""
 	u.renderWindow()
@@ -618,17 +634,16 @@ func (u *ui) onSetupContinue() {
 }
 
 func (u *ui) settingsPage(s Status) fyne.CanvasObject {
-	if u.addr.Text == "" {
-		u.addr.SetText(s.URL)
-	}
 	if s.URLFixed {
 		u.addr.SetText(s.URL)
-		u.addr.Disable()
-	} else {
-		u.addr.Enable()
 	}
+	enable(u.addr, !s.URLFixed && s.Chosen != "")
+	enable(u.approval, !s.AuthFixed && s.Chosen != "")
+	enable(u.lifetime, !s.TTLFixed && s.Chosen != "" && approvalName(u.approval.Selected) != "remote")
 	fields := form(
 		field("HEM address", u.addr, "Another address means choosing its keys again."),
+		field("Approve with", u.approval, "Phone: the Encedo Authenticator paired with this HEM."),
+		field("Token lifetime", u.lifetime, "How long one password login signs."),
 		field("Remember", u.remember, "The default when unlocking with the password."),
 		field("Appearance", u.look, ""))
 	choose := widget.NewButton("Choose keys...", func() {
@@ -644,10 +659,154 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 		choose.Disable()
 	}
 	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(choose, widget.NewButton("Show log", u.onLog)), u.messageLabel())
-	if s.KeysFixed {
-		body.Add(muted("The keys are named in the configuration file (" + agentConfigHint() + ")."))
+	if s.KeysFixed || s.URLFixed || s.AuthFixed || s.TTLFixed {
+		body.Add(muted("Greyed out: named in the configuration file (" + agentConfigHint() + ")."))
 	}
-	return frame(body, buttons(nil, widget.NewButton("Close", func() { u.go2(pageStatus); u.win.Hide() })))
+	save := primary("Save", u.onSaveSettings)
+	if u.busy || s.Chosen == "" {
+		save.Disable()
+	}
+	return frame(container.NewVScroll(body), buttons(nil, widget.NewButton("Close", func() { u.go2(pageStatus); u.win.Hide() }), save))
+}
+
+type disabler interface {
+	Enable()
+	Disable()
+}
+
+func enable(w disabler, on bool) {
+	if on {
+		w.Enable()
+	} else {
+		w.Disable()
+	}
+}
+
+// onSaveSettings: the approval and the lifetime go to chosen.toml and the
+// agent reloads (which locks it: its tokens were got the old way); another
+// address opens Choose keys for it - the keys of the old one do not count.
+func (u *ui) onSaveSettings() {
+	s, seen, _ := u.snapshot()
+	if !seen || u.busy || s.Chosen == "" {
+		return
+	}
+	addr := strings.TrimRight(strings.TrimSpace(u.addr.Text), "/")
+	newAddr := !s.URLFixed && addr != s.URL
+	if newAddr && !isHTTPS(addr) {
+		u.say("The HEM address must start with https://")
+		return
+	}
+	auth, ttl := approvalName(u.approval.Selected), lifetimeSeconds(u.lifetime.Selected)
+	newAuth := (!s.AuthFixed && auth != s.Auth) || (!s.TTLFixed && ttl != s.TTL && auth != "remote")
+	if !newAddr && !newAuth {
+		u.say("Nothing changed.")
+		return
+	}
+	if newAuth {
+		if s.AuthFixed {
+			auth = ""
+		}
+		if s.TTLFixed || auth == "remote" {
+			ttl = 0
+		}
+		u.busy = true
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err := writeChosenAuth(s.Chosen, auth, ttl)
+			if err == nil {
+				_, err = ask(ctx, u.control, Request{Op: "reload"})
+			}
+			fyne.Do(func() {
+				u.busy = false
+				if err != nil {
+					log.Printf("hem-ssh-agent-gui: saving the settings: %v", err)
+					u.say("Not saved: " + humanError(err))
+					return
+				}
+				u.forget() // a remembered password belonged to the old way
+				if newAddr {
+					u.openKeys(addr, false)
+					return
+				}
+				if s.State == "ready" || s.Kept {
+					u.say("Saved. The agent is locked - unlock it again.")
+				} else {
+					u.say("Saved.")
+				}
+			})
+		}()
+		return
+	}
+	u.openKeys(addr, false)
+}
+
+var approvalLabels = []string{"Password", "Phone", "Phone, or the password"}
+
+func approvalName(label string) string {
+	switch label {
+	case "Phone":
+		return "remote"
+	case "Phone, or the password":
+		return "remote+password"
+	}
+	return "password"
+}
+
+func approvalLabel(auth string) string {
+	switch auth {
+	case "remote":
+		return "Phone"
+	case "remote+password":
+		return "Phone, or the password"
+	}
+	return "Password"
+}
+
+var lifetimeChoices = []struct {
+	label string
+	secs  int
+}{
+	{"1 minute", 60}, {"5 minutes", 300}, {"15 minutes", 900},
+	{"1 hour", 3600}, {"4 hours", 4 * 3600}, {"12 hours", 12 * 3600},
+}
+
+func lifetimeLabel(secs int) string {
+	if secs <= 0 {
+		secs = 300 // the agent's default
+	}
+	for _, c := range lifetimeChoices {
+		if c.secs == secs {
+			return c.label
+		}
+	}
+	return fmt.Sprintf("%d seconds", secs)
+}
+
+// lifetimeOptions: the choices, plus the current one when the configuration
+// or an older window set another.
+func lifetimeOptions(current int) []string {
+	var out []string
+	for _, c := range lifetimeChoices {
+		out = append(out, c.label)
+	}
+	if l := lifetimeLabel(current); !slices.Contains(out, l) {
+		out = append(out, l)
+	}
+	return out
+}
+
+func lifetimeSeconds(label string) int {
+	for _, c := range lifetimeChoices {
+		if c.label == label {
+			return c.secs
+		}
+	}
+	var n int
+	if _, err := fmt.Sscanf(label, "%d seconds", &n); err == nil {
+		return n
+	}
+	return 300
 }
 
 func agentConfigHint() string { return "config.toml" }
@@ -1206,6 +1365,10 @@ func (u *ui) createKey(pass []byte) {
 	name := strings.TrimSpace(u.keyName.Text)
 	if name == "" {
 		u.say("Give the key a name.")
+		return
+	}
+	if !validLabel(name) {
+		u.say(fmt.Sprintf("The name: up to %d characters, plain letters, digits and punctuation (no accents).", maxLabel))
 		return
 	}
 	if u.busy || u.ks == nil {

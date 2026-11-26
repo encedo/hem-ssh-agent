@@ -126,14 +126,45 @@ pub struct Served {
     /// them and does not change them.
     url_fixed: bool,
     keys_fixed: bool,
-    /// Where the window writes its choice (`chosen.toml`), unless both are fixed.
+    /// Where the window writes its choice (`chosen.toml`); not shown when
+    /// the configuration fixes everything it could choose.
     chosen: Option<String>,
+    /// How tokens are got: the configuration's `auth` / `ttl`, else the
+    /// window's choice - replaced with the rest by `reload`.
+    auth: Auth,
+    auth_fixed: bool,
+    ttl_fixed: bool,
 }
 
 impl Served {
     pub fn new(hem: Option<Arc<Hem>>, keys: Vec<AgentKey>, url: &str) -> Self {
         let scopes = key_scopes(&keys.iter().map(|k| k.kid.as_str()).collect::<Vec<_>>());
-        Served { hem, keys, scopes, url: url.to_owned(), url_fixed: false, keys_fixed: false, chosen: None }
+        Served {
+            hem,
+            keys,
+            scopes,
+            url: url.to_owned(),
+            url_fixed: false,
+            keys_fixed: false,
+            chosen: None,
+            auth: Auth::Password { ttl: crate::config::DEFAULT_TTL },
+            auth_fixed: false,
+            ttl_fixed: false,
+        }
+    }
+
+    /// How tokens are got, and which of `auth` / `ttl` the configuration
+    /// file fixes.
+    pub fn with_auth(mut self, auth: Auth, auth_fixed: bool, ttl_fixed: bool) -> Self {
+        self.auth = auth;
+        self.auth_fixed = auth_fixed;
+        self.ttl_fixed = ttl_fixed;
+        self
+    }
+
+    /// How tokens are got now.
+    pub fn auth(&self) -> &Auth {
+        &self.auth
     }
 
     /// Which of the two the configuration file fixes, and where the window's
@@ -141,7 +172,7 @@ impl Served {
     pub fn fixed(mut self, url_fixed: bool, keys_fixed: bool, chosen: Option<String>) -> Self {
         self.url_fixed = url_fixed;
         self.keys_fixed = keys_fixed;
-        self.chosen = if url_fixed && keys_fixed { None } else { chosen };
+        self.chosen = chosen;
         self
     }
 
@@ -178,7 +209,6 @@ pub struct HemAgent {
     /// so a `reload` meanwhile does not change the HEM under it.
     served: Arc<std::sync::RwLock<Arc<Served>>>,
     reloader: Option<Reloader>,
-    auth: Auth,
     /// Held while a token is got, so parallel signs ask the phone once. The
     /// state lock is never held across the phone wait: the window's token,
     /// "Use password" and Lock must get through meanwhile.
@@ -199,8 +229,10 @@ impl HemAgent {
     }
 
     /// An agent for `served`, which may name no HEM or no keys yet
-    /// (`unconfigured` until the window's choice and a `reload`).
-    pub fn serving(served: Served, auth: Auth) -> Self {
+    /// (`unconfigured` until the window's choice and a `reload`), getting
+    /// its tokens as `auth` says until a `reload` brings another.
+    pub fn serving(mut served: Served, auth: Auth) -> Self {
+        served.auth = auth;
         let (status, _) = watch::channel(Status {
             state: String::new(),
             auth: String::new(),
@@ -215,11 +247,12 @@ impl HemAgent {
             url_fixed: false,
             keys_fixed: false,
             chosen: None,
+            auth_fixed: false,
+            ttl_fixed: false,
         });
         let agent = Self {
             served: Arc::new(std::sync::RwLock::new(Arc::new(served))),
             reloader: None,
-            auth,
             fetch: Arc::default(),
             state: Arc::default(),
             wake: watch::channel(0).0,
@@ -251,13 +284,13 @@ impl HemAgent {
     }
 
     fn password_mode(&self) -> bool {
-        matches!(self.auth, Auth::Password { .. })
+        matches!(self.served().auth, Auth::Password { .. })
     }
 
     /// The token lifetime when the HEM password may be used: password mode,
     /// or remote mode with the password as the fallback.
     fn password_ttl(&self) -> Option<u32> {
-        match self.auth {
+        match self.served().auth {
             Auth::Password { ttl } => Some(ttl),
             Auth::Remote { password, .. } => password,
         }
@@ -282,7 +315,7 @@ impl HemAgent {
         let expires_at = st.token.as_ref().map(|(_, exp)| *exp).filter(|exp| *exp > now);
         Status {
             state: state.into(),
-            auth: match self.auth {
+            auth: match sv.auth {
                 Auth::Password { .. } => "password",
                 Auth::Remote { password: None, .. } => "remote",
                 Auth::Remote { password: Some(_), .. } => "remote+password",
@@ -298,7 +331,10 @@ impl HemAgent {
             last: st.last.clone(),
             url_fixed: sv.url_fixed,
             keys_fixed: sv.keys_fixed,
-            chosen: sv.chosen.clone(),
+            // Nothing left for the window to choose: no file to write.
+            chosen: if sv.url_fixed && sv.keys_fixed && sv.auth_fixed && sv.ttl_fixed { None } else { sv.chosen.clone() },
+            auth_fixed: sv.auth_fixed,
+            ttl_fixed: sv.ttl_fixed,
         }
     }
 
@@ -368,7 +404,7 @@ impl HemAgent {
     /// up to `approve_timeout` from now for the window's token instead.
     /// Nothing to do when the phone is not being asked.
     pub async fn use_password(&self) -> hem_sdk::Result<()> {
-        let Auth::Remote { password: Some(_), timeout, .. } = self.auth else {
+        let Auth::Remote { password: Some(_), timeout, .. } = self.served().auth else {
             return Err(HemError::new("invalid_arg", "use_password: the password is not allowed (auth)"));
         };
         let mut st = self.state.lock().await;
@@ -460,7 +496,7 @@ impl HemAgent {
     /// would, so that the signs to come do not wait. Returns at once; the
     /// wait and its end show in the state (`waiting`, then `last`).
     pub async fn unlock_phone(&self) -> hem_sdk::Result<()> {
-        if !matches!(self.auth, Auth::Remote { .. }) {
+        if !matches!(self.served().auth, Auth::Remote { .. }) {
             return Err(HemError::new("invalid_arg", "unlock_phone: the phone is not used (auth)"));
         }
         self.served().hem()?;
@@ -510,7 +546,7 @@ impl HemAgent {
         if st.token_valid() {
             return Ok(st.token.as_ref().expect("valid").0.clone());
         }
-        let token = match &self.auth {
+        let token = match &sv.auth {
             // The session secret is kept (ssh-add -X, run --login): password
             // mode, or remote mode whose password was chosen until Lock.
             Auth::Password { ttl } | Auth::Remote { password: Some(ttl), .. } if st.unlocked => {

@@ -259,7 +259,7 @@ fn password() -> std::io::Result<Zeroizing<String>> {
 /// configuration says `auth = "remote"`.
 async fn cli_token(hem: &Hem, cfg: Option<&Config>, scope: Vec<String>, what: &str) -> Res<String> {
     match cfg {
-        Some(c) if matches!(c.auth, AuthMode::Remote | AuthMode::RemotePassword) => {
+        Some(c) if matches!(c.auth, Some(AuthMode::Remote | AuthMode::RemotePassword)) => {
             hem.hem_checkin().await?;
             eprintln!("approve on the phone: {what}");
             let opts = RemoteOptions {
@@ -340,10 +340,10 @@ fn agent_keys(cfg: &Config) -> Res<Vec<crate::AgentKey>> {
     Ok(keys)
 }
 
-/// What the agent serves: the configuration, then the window's choice
-/// (`chosen.toml` beside it) for what the configuration leaves open. No
-/// address or no keys: the agent runs `unconfigured` until the window has
-/// chosen and asked for a `reload`.
+/// What the agent serves and how it gets tokens: the configuration, then the
+/// window's choice (`chosen.toml` beside it) for what the configuration
+/// leaves open. No address or no keys: the agent runs `unconfigured` until
+/// the window has chosen and asked for a `reload`.
 fn served(cfg: &Config, chosen: Option<&Path>) -> Res<Served> {
     let picked = match chosen {
         Some(p) => config::load_chosen(p)?,
@@ -358,8 +358,19 @@ fn served(cfg: &Config, chosen: Option<&Path>) -> Res<Served> {
         Some(u) => Some(Arc::new(Hem::new(&https_only(u.clone())?, HemOptions::default())?)), // DEV-532: https only
         None => None,
     };
+    if m.ttl == 0 || m.ttl > config::MAX_TTL {
+        return Err(format!("ttl {}: 1..{} seconds (the HEM issues tokens of at most 12 h)", m.ttl, config::MAX_TTL).into());
+    }
+    let timeout = std::time::Duration::from_secs(cfg.approve_timeout.into());
+    let auth = match m.auth {
+        AuthMode::Password => Auth::Password { ttl: m.ttl },
+        AuthMode::Remote => Auth::Remote { uv: uv(cfg.uv), timeout, password: None },
+        AuthMode::RemotePassword => Auth::Remote { uv: uv(cfg.uv), timeout, password: Some(m.ttl) },
+    };
     let chosen = chosen.map(|p| p.display().to_string());
-    Ok(Served::new(hem, keys, m.url.as_deref().unwrap_or("")).fixed(m.url_fixed, m.keys_fixed, chosen))
+    Ok(Served::new(hem, keys, m.url.as_deref().unwrap_or(""))
+        .fixed(m.url_fixed, m.keys_fixed, chosen)
+        .with_auth(auth, m.auth_fixed, m.ttl_fixed))
 }
 
 async fn run(
@@ -392,14 +403,9 @@ async fn run(
     let listener = listen::bind(&address).await?;
     let control_listener = listen::bind(&control_address).await?;
 
-    let timeout = std::time::Duration::from_secs(cfg.approve_timeout.into());
-    let auth = match cfg.auth {
-        AuthMode::Password => Auth::Password { ttl: cfg.ttl },
-        AuthMode::Remote => Auth::Remote { uv: uv(cfg.uv), timeout, password: None },
-        AuthMode::RemotePassword => Auth::Remote { uv: uv(cfg.uv), timeout, password: Some(cfg.ttl) },
-    };
-    // reload: the configuration's address and keys and the window's choice,
-    // read again (auth, ttl and the addresses stay as started).
+    let auth = first.auth().clone();
+    // reload: the configuration and the window's choice read again - the
+    // address, the keys, auth and ttl (the addresses stay as started).
     let reloader: Reloader = {
         let (config_path, chosen) = (config_path.clone(), chosen.clone());
         Arc::new(move || {

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -64,6 +65,62 @@ func TestChoiceLabelAndAddress(t *testing.T) {
 	for url, want := range map[string]bool{"https://my.ence.do": true, "HTTPS://x": true, "http://192.168.7.1": false, "https://": false, "": false} {
 		if isHTTPS(url) != want {
 			t.Errorf("isHTTPS(%q) != %v", url, want)
+		}
+	}
+}
+
+func TestNewKeyDescrAndLabel(t *testing.T) {
+	if got := string(newKeyDescr("laptop 2026")); got != "ETSSSH:laptop 2026" {
+		t.Errorf("descr %q", got)
+	}
+	if !strings.HasPrefix(string(newKeyDescr("x")), sshDescrPrefix) {
+		t.Error("the search prefix is lost")
+	}
+	for s, ok := range map[string]bool{"laptop 2026": true, "": false, "zażółć": false, "a\tb": false, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false} {
+		if validLabel(s) != ok {
+			t.Errorf("validLabel(%q) = %v", s, !ok)
+		}
+	}
+}
+
+func TestChosenKeepsSettingsAndKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chosen.toml")
+	if err := writeChosenAuth(path, "remote+password", 900); err != nil {
+		t.Fatal(err)
+	}
+	k := hemKey{KID: "9904cd6be703202a186dd8a2d1bfdb74", Label: "k", PubKey: make([]byte, 32)}
+	if err := writeChosen(path, "https://h", []hemKey{k}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readChosen(path)
+	if err != nil || f.Auth != "remote+password" || f.TTL != 900 || f.URL != "https://h" || len(f.Keys) != 1 {
+		t.Fatalf("after writeChosen: %+v, %v", f, err)
+	}
+	if err := writeChosenAuth(path, "password", 0); err != nil {
+		t.Fatal(err)
+	}
+	f, _ = readChosen(path)
+	if f.Auth != "password" || f.TTL != 0 || f.URL != "https://h" || len(f.Keys) != 1 {
+		t.Fatalf("after writeChosenAuth: %+v", f)
+	}
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "ttl =") {
+		t.Errorf("ttl 0 written:\n%s", b)
+	}
+}
+
+func TestLifetimeLabels(t *testing.T) {
+	for _, secs := range []int{60, 300, 3600, 43200, 1234} {
+		if got := lifetimeSeconds(lifetimeLabel(secs)); got != secs {
+			t.Errorf("%d -> %q -> %d", secs, lifetimeLabel(secs), got)
+		}
+	}
+	if !slices.Contains(lifetimeOptions(1234), "1234 seconds") {
+		t.Error("the configured lifetime is not offered")
+	}
+	for _, a := range []string{"password", "remote", "remote+password"} {
+		if approvalName(approvalLabel(a)) != a {
+			t.Errorf("approval %q", a)
 		}
 	}
 }

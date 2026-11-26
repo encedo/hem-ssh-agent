@@ -63,7 +63,11 @@ type Status struct {
 	// The configuration names the address / the keys: shown, not changed.
 	URLFixed  bool `json:"url_fixed,omitempty"`
 	KeysFixed bool `json:"keys_fixed,omitempty"`
-	// Where Choose keys writes (chosen.toml); empty when both are fixed.
+	// The configuration names auth / ttl: Settings shows them, not changed.
+	AuthFixed bool `json:"auth_fixed,omitempty"`
+	TTLFixed  bool `json:"ttl_fixed,omitempty"`
+	// Where the window writes its choice (chosen.toml); empty when the
+	// configuration fixes everything.
 	Chosen string `json:"chosen,omitempty"`
 }
 
