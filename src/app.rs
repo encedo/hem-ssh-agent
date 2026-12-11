@@ -314,7 +314,7 @@ async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
     let found = match hem.search_keys_all(None, SSH_DESCR_PREFIX, opts()).await {
         Err(e) if e.status == 401 || e.status == 403 => {
             let tok = cli_token(&hem, cfg.as_ref(), vec!["keymgmt:search".into()], "list SSH keys").await?;
-            hem.search_keys_all(Some(&tok), SSH_DESCR_PREFIX, opts()).await?
+            hem.search_keys_all(&tok, SSH_DESCR_PREFIX, opts()).await?
         }
         r => r?,
     };

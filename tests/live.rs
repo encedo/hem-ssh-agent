@@ -31,7 +31,7 @@ async fn agent_lists_and_signs() {
         .await
         .unwrap();
     let search = SearchOptions { key_type: Some("ED25519".into()), ..Default::default() };
-    let kid = match hem.search_keys_all(Some(&tok), TEST_DESCR, search).await.unwrap().into_iter().next() {
+    let kid = match hem.search_keys_all(&tok, TEST_DESCR, search).await.unwrap().into_iter().next() {
         Some(k) => k.kid,
         None => {
             let opts = CreateOptions { descr: Some(TEST_DESCR.to_vec()), ..Default::default() };
@@ -120,7 +120,7 @@ async fn phone_first_then_password() {
     let hem = Hem::new(&url, HemOptions::default()).unwrap();
     let tok = hem.authorize_password(Some(&password), ["keymgmt:search"], AuthOptions::default()).await.unwrap();
     let search = SearchOptions { key_type: Some("ED25519".into()), ..Default::default() };
-    let Some(found) = hem.search_keys_all(Some(&tok), TEST_DESCR, search).await.unwrap().into_iter().next() else {
+    let Some(found) = hem.search_keys_all(&tok, TEST_DESCR, search).await.unwrap().into_iter().next() else {
         eprintln!("skipped: no test key yet (agent_lists_and_signs creates it)");
         return;
     };
