@@ -46,6 +46,18 @@ func TestRenderPages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	pub := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test2"
+	u.last = Status{State: "ready", Auth: "remote+password", URL: u.last.URL, Chosen: "chosen.toml", Source: "phone", ExpiresAt: 1 << 40,
+		Keys: []KeyInfo{{Kid: "01", Comment: "pve", Public: pub}, {Kid: "02", Comment: "test2", Public: pub}}}
+	u.sshKnown, u.sshUses = true, false
+	u.go2(pageSettings)
+	u.page = pageStatus
+	u.renderWindow()
+	shot("status-ready-nossh")
+	u.sshUses = true
+	u.renderWindow()
+	shot("status-ready-ssh")
+	u.go2(pageSettings)
 	// The message sits beside the buttons: the page keeps its height.
 	u.message = "Saved."
 	u.renderWindow()

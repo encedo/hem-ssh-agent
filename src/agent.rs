@@ -333,7 +333,7 @@ impl HemAgent {
             .into(),
             url: sv.url.clone(),
             ttl: self.password_ttl().or(self.phone_ttl()),
-            keys: sv.keys.iter().map(|k| KeyInfo { kid: k.kid.clone(), comment: k.comment.clone() }).collect(),
+            keys: sv.keys.iter().map(|k| KeyInfo { kid: k.kid.clone(), comment: k.comment.clone(), public: k.openssh() }).collect(),
             expires_at,
             source: expires_at.map(|_| st.source.to_owned()),
             kept: st.unlocked,

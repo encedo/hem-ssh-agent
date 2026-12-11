@@ -74,8 +74,10 @@ type winState struct {
 	// when Settings opens.
 	phones     pairing
 	phonesAddr string
-	addr       *widget.Entry
-	keyName    *widget.Entry
+	// sshUses: ssh -G names the agent for every host; sshKnown once asked.
+	sshUses, sshKnown bool
+	addr              *widget.Entry
+	keyName           *widget.Entry
 	// message: the outcome of the last action on this page; cleared when the
 	// page changes.
 	message string
@@ -187,9 +189,27 @@ func (u *ui) go2(p page) {
 		u.atLogin.SetChecked(autostartOn())
 		u.askPhones(s.URL)
 	}
+	if p == pageStatus && p != u.page {
+		u.askSSH()
+	}
 	u.page, u.message = p, ""
 	u.renderWindow()
 	u.focus()
+}
+
+// askSSH: whether ssh uses the agent, read again each time the status page
+// opens (~/.ssh/config may have changed).
+func (u *ui) askSSH() {
+	go func() {
+		uses := sshUsesAgent()
+		fyne.Do(func() {
+			changed := !u.sshKnown || u.sshUses != uses
+			u.sshUses, u.sshKnown = uses, true
+			if changed && u.page == pageStatus {
+				u.renderWindow()
+			}
+		})
+	}()
 }
 
 func (u *ui) focus() {
@@ -521,11 +541,18 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 	if seen && len(s.Keys) > 0 {
 		keys := container.NewVBox()
 		for _, k := range s.Keys {
-			keys.Add(widget.NewLabel(oneLine(k.Comment)))
+			var copy fyne.CanvasObject
+			if hk, ok := servedKey(k); ok {
+				copy = container.NewCenter(u.copyMenu(func(f func(hemKey)) { f(hk) }))
+			}
+			keys.Add(container.NewBorder(nil, nil, nil, copy, widget.NewLabel(oneLine(k.Comment))))
 		}
 		body.Add(widget.NewCard("", "", keys))
+		if h := u.sshHint(); h != nil {
+			body.Add(h)
+		}
 	}
-	var bs []fyne.CanvasObject
+	bs := []fyne.CanvasObject{widget.NewButton("Settings...", func() { u.go2(pageSettings) })}
 	if seen && canChoose(s) {
 		bs = append(bs, widget.NewButton("Keys...", func() { u.openKeys(s.URL, false) }))
 	}
@@ -1192,20 +1219,63 @@ func (u *ui) keyRow(i int) fyne.CanvasObject {
 
 // copyButton: Copy, and a menu of what to copy or where to put the public key.
 func (u *ui) copyButton(kid string) *widget.Button {
+	return u.copyMenu(func(f func(hemKey)) { u.withPub(kid, f) })
+}
+
+// copyMenu: Copy with its menu; with runs an item once the key is known.
+func (u *ui) copyMenu(with func(func(hemKey))) *widget.Button {
 	var b *widget.Button
 	b = widget.NewButtonWithIcon("Copy", theme.MenuDropDownIcon(), func() {
 		m := fyne.NewMenu("",
-			fyne.NewMenuItem("Copy public key", func() { u.withPub(kid, u.copyPublic) }),
-			fyne.NewMenuItem("Copy as git signer", func() { u.withPub(kid, u.copySigner) }),
-			fyne.NewMenuItem("Copy fingerprint", func() { u.withPub(kid, u.copyFingerprint) }),
+			fyne.NewMenuItem("Copy public key", func() { with(u.copyPublic) }),
+			fyne.NewMenuItem("Copy as git signer", func() { with(u.copySigner) }),
+			fyne.NewMenuItem("Copy fingerprint", func() { with(u.copyFingerprint) }),
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("Save as .pub file...", func() { u.withPub(kid, u.savePub) }),
-			fyne.NewMenuItem("Add to ~/.ssh/authorized_keys", func() { u.withPub(kid, u.addAuthorized) }),
+			fyne.NewMenuItem("Save as .pub file...", func() { with(u.savePub) }),
+			fyne.NewMenuItem("Add to ~/.ssh/authorized_keys", func() { with(u.addAuthorized) }),
 		)
 		widget.ShowPopUpMenuAtRelativePosition(m, u.win.Canvas(), fyne.NewPos(0, b.Size().Height), b)
 	})
 	b.IconPlacement = widget.ButtonIconTrailingText
 	return b
+}
+
+// servedKey: a key the agent serves, from its public key line.
+func servedKey(k KeyInfo) (hemKey, bool) {
+	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.Public))
+	if err != nil {
+		return hemKey{}, false
+	}
+	cpk, ok := pub.(ssh.CryptoPublicKey)
+	if !ok {
+		return hemKey{}, false
+	}
+	ed, ok := cpk.CryptoPublicKey().(ed25519.PublicKey)
+	if !ok {
+		return hemKey{}, false
+	}
+	return hemKey{KID: k.Kid, Label: k.Comment, PubKey: ed}, true
+}
+
+// sshHint: whether ssh uses the agent, and if not known to, the line that
+// makes it.
+func (u *ui) sshHint() fyne.CanvasObject {
+	switch {
+	case !u.sshKnown:
+		return nil
+	case u.sshUses:
+		return muted("ssh uses these keys for every host.")
+	}
+	line := sshLine()
+	code := widget.NewLabelWithStyle(line, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
+	code.SizeName = theme.SizeNameCaptionText
+	code.Truncation = fyne.TextTruncateEllipsis
+	cp := widget.NewButtonWithIcon("", theme.ContentCopyIcon(), func() {
+		u.app.Clipboard().SetContent(line)
+		u.say("Copied - paste it into ~/.ssh/config, under Host * or the hosts.")
+	})
+	return vbox(muted("For ssh to use these keys, ~/.ssh/config needs:"),
+		container.NewBorder(nil, nil, nil, cp, code))
 }
 
 // withPub runs f with the key once its public key is known - read from the

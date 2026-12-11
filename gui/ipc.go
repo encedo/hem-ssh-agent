@@ -87,6 +87,8 @@ func canUnlockPhone(s Status) bool {
 type KeyInfo struct {
 	Kid     string `json:"kid"`
 	Comment string `json:"comment"`
+	// The OpenSSH public key line (an older agent leaves it out).
+	Public string `json:"public,omitempty"`
 }
 
 type Pending struct {

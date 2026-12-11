@@ -216,6 +216,9 @@ pub struct Status {
 pub struct KeyInfo {
     pub kid: String,
     pub comment: String,
+    /// The OpenSSH public key line: the window copies it without a login.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub public: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -420,7 +423,7 @@ mod tests {
                 auth: "password".into(),
                 url: String::new(),
                 ttl: None,
-                keys: vec![KeyInfo { kid: "00".into(), comment: "c".into() }],
+                keys: vec![KeyInfo { kid: "00".into(), comment: "c".into(), public: String::new() }],
                 expires_at: None,
                 source: None,
                 kept: false,
