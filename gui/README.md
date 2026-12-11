@@ -86,7 +86,7 @@ call from another goroutine goes through `fyne.Do` (`FyneApp.toml` says the
 same to `fyne package`).
 
 ```bash
-git submodule update --init          # hem-sdk-go
+git submodule update --init          # hem-sdk-go and hem-sdk-rust, in the root
 cd gui
 go build -trimpath -tags migrated_fynedo -ldflags "-H=windowsgui" -o ../target/gui/hem-ssh-agent-gui.exe .   # Windows
 go build -trimpath -tags migrated_fynedo -o ../target/gui/hem-ssh-agent-gui .                                # Linux, macOS

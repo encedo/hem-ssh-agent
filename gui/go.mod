@@ -4,7 +4,7 @@ go 1.26.5
 
 // The SDK is a git submodule, so the build uses the checked-out commit rather
 // than whatever the module proxy last published (as encedo-wg-hsm does).
-replace github.com/encedo/hem-sdk-go => ./hem-sdk-go
+replace github.com/encedo/hem-sdk-go => ../hem-sdk-go
 
 require (
 	fyne.io/fyne/v2 v2.8.0

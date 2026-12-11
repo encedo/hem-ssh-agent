@@ -54,7 +54,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # hem-sdk-rust and gui/hem-sdk-go are submodules (public).
+          # hem-sdk-rust and hem-sdk-go are submodules (public).
           submodules: recursive
           # The whole history: the bundle scripts stamp the build with the
           # commit.
@@ -127,7 +127,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       # Once, on Linux: a Windows checkout may carry CRLF, which gofmt reports.
-      # Only gui/*.go - gui/hem-sdk-go is another repository.
+      # Only gui/*.go - hem-sdk-go is another repository.
       - name: gofmt (window)
         if: matrix.os == 'linux' && matrix.arch == 'amd64'
         working-directory: gui

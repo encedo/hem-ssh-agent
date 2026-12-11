@@ -256,10 +256,12 @@ src/bin/hem-ssh-agentw.rs   hem-ssh-agentw.exe (Windows, no console: run in the 
 tests/live.rs   end to end through the real transport and an agent client (HEM_URL)
 tests/control.rs  the control channel through the real transport, offline
 tests/pageant.rs  the Pageant window as PuTTY's client calls it, offline
-gui/            the GUI (Go + Fyne); hem-sdk-go as a submodule
+gui/            the GUI (Go + Fyne)
 gui/windows/    build.sh (zip), install.ps1 / uninstall.ps1 (per user), icon
 gui/linux/      build.sh (tar.gz), install.sh / uninstall.sh (~/.local, XDG autostart)
 gui/macos/      build.sh (.app, ad hoc signed), install.sh / uninstall.sh (LaunchAgent)
+hem-sdk-rust/   submodule: the HEM SDK the agent uses
+hem-sdk-go/     submodule: the HEM SDK the window uses
 .github/workflows/  ci.yml (every push: ASCII check + build.yml with bundles uploaded),
                 build.yml (linux, macos, windows x amd64, arm64 - on runners of
                 that kind, macOS amd64 cross-built on arm64: clippy, tests,

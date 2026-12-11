@@ -45,8 +45,8 @@ HEM_CONTROL=<control address> HEM_PASSWORD=... go test -run Live -v .
 
 On the Windows dev machine pass pipe names from PowerShell: Git Bash eats
 the backslashes of `\\.\pipe\...` in arguments and environment variables.
-Run `gofmt` on `gui/*.go` only: `gui/hem-sdk-go` is another repository (a
-`gofmt -w .` rewrites its line endings).
+Run `gofmt` on `gui/*.go` only: `hem-sdk-go` (a submodule in the root, beside
+`hem-sdk-rust`) is another repository.
 
 Pageant (`src/pageant.rs`, `tests/pageant.rs`): the test uses a window name
 of its own; never stop, replace or start beside the developer's running
