@@ -552,7 +552,10 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 			body.Add(h)
 		}
 	}
-	bs := []fyne.CanvasObject{widget.NewButton("Settings...", func() { u.go2(pageSettings) })}
+	bs := []fyne.CanvasObject{
+		widget.NewButtonWithIcon("", theme.SettingsIcon(), func() { u.go2(pageSettings) }),
+		widget.NewButton("Close", u.win.Hide),
+	}
 	if seen && canChoose(s) {
 		bs = append(bs, widget.NewButton("Keys...", func() { u.openKeys(s.URL, false) }))
 	}

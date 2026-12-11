@@ -57,6 +57,9 @@ func TestRenderPages(t *testing.T) {
 	u.sshUses = true
 	u.renderWindow()
 	shot("status-ready-ssh")
+	u.last.State, u.last.ExpiresAt, u.last.Source = "locked", 0, ""
+	u.renderWindow()
+	shot("status-locked")
 	u.go2(pageSettings)
 	// The message sits beside the buttons: the page keeps its height.
 	u.message = "Saved."

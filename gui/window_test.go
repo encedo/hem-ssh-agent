@@ -20,7 +20,9 @@ import (
 // So every page, in every state and with the longest message, fits the one
 // size the window has.
 func TestPagesFitTheWindow(t *testing.T) {
-	u := &ui{app: test.NewApp()}
+	a := test.NewApp()
+	a.Settings().SetTheme(encedoTheme{variant: variantLight}) // its sizes, not the test theme's
+	u := &ui{app: a}
 	u.build()
 	pad := 2 * theme.Padding()
 	limit := fyne.NewSize(winW-pad, winH-pad)
@@ -31,9 +33,9 @@ func TestPagesFitTheWindow(t *testing.T) {
 	long := "https://" + strings.Repeat("a-very-long-host-name.", 6) + "ence.do"
 	states := []Status{
 		{State: "unconfigured", Auth: "password", Chosen: "chosen.toml"},
-		{State: "locked", Auth: "password"},
-		{State: "ready", Auth: "remote+password", URL: long, Keys: keys, ExpiresAt: time.Now().Unix() + 300, Source: "phone"},
-		{State: "waiting", Auth: "remote+password", URL: long, Keys: keys, Pending: &Pending{Note: "sign", Since: 1}},
+		{State: "locked", Auth: "remote+password", Chosen: "chosen.toml", URL: "https://h", Keys: []KeyInfo{{Kid: "00", Comment: "k"}}},
+		{State: "ready", Auth: "remote+password", URL: long, Keys: keys, ExpiresAt: time.Now().Unix() + 300, Source: "phone", Chosen: "chosen.toml"},
+		{State: "waiting", Auth: "remote+password", URL: long, Keys: keys, Pending: &Pending{Note: "sign", Since: 1}, Chosen: "chosen.toml"},
 	}
 	hemKeys := make([]hemKey, 12)
 	for i := range hemKeys {
