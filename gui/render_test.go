@@ -36,4 +36,15 @@ func TestRenderPages(t *testing.T) {
 		}
 		f.Close()
 	}
+	u.go2(pageTestPhone)
+	u.message = "Sent. The phone should show 1234 5678."
+	u.renderWindow()
+	f, err := os.Create(filepath.Join(dir, "test-phone.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, u.win.Canvas().Capture()); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -57,6 +57,7 @@ const (
 	pageCreated
 	pageSetup
 	pageSettings
+	pageTestPhone
 )
 
 // winState: what the window shows and what is typed into it (UI goroutine).
@@ -181,8 +182,8 @@ func (u *ui) go2(p page) {
 		s, _, _ := u.snapshot()
 		u.addr.SetText(s.URL)
 		u.approval.SetSelected(approvalLabel(s.Auth))
-		u.lifetime.Options = lifetimeOptions(s.TTL)
-		u.lifetime.SetSelected(lifetimeLabel(s.TTL))
+		u.lifetime.Options = lifetimeOptions(shownTTL(s))
+		u.lifetime.SetSelected(lifetimeLabel(shownTTL(s)))
 		u.atLogin.SetChecked(autostartOn())
 		u.askPhones(s.URL)
 	}
@@ -196,7 +197,7 @@ func (u *ui) focus() {
 		return
 	}
 	switch u.page {
-	case pageUnlock, pageSignIn:
+	case pageUnlock, pageSignIn, pageTestPhone:
 		u.win.Canvas().Focus(u.pass)
 	case pageNewKey:
 		u.win.Canvas().Focus(u.keyName)
@@ -343,6 +344,8 @@ func (u *ui) renderWindow() {
 		title, c = "Set up", u.setupPage(s)
 	case pageSettings:
 		title, c = "Settings", u.settingsPage(s)
+	case pageTestPhone:
+		title, c = "Test the phone", u.testPhonePage(s)
 	default:
 		title, c = windowTitle, u.statusPage(s, seen)
 	}
@@ -647,11 +650,11 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	}
 	enable(u.addr, !s.URLFixed && s.Chosen != "")
 	enable(u.approval, !s.AuthFixed && s.Chosen != "")
-	enable(u.lifetime, !s.TTLFixed && s.Chosen != "" && approvalName(u.approval.Selected) != "remote")
+	enable(u.lifetime, !s.TTLFixed && s.Chosen != "")
 	rows := [][2]fyne.CanvasObject{
 		field("HEM address", u.addr, "Another address means choosing its keys again."),
 		field("Approve with", u.approval, u.phoneHint(s.URL)),
-		field("Token lifetime", u.lifetime, "How long one password login signs."),
+		field("Token lifetime", u.lifetime, lifetimeHint(approvalName(u.approval.Selected))),
 		field("Remember", u.remember, "The default when unlocking with the password."),
 		field("Appearance", u.look, ""),
 	}
@@ -671,7 +674,11 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	if !canChoose(s) {
 		choose.Disable()
 	}
-	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(choose, widget.NewButton("Show log", u.onLog)), u.messageLabel())
+	test := widget.NewButton("Test phone", func() { u.go2(pageTestPhone) })
+	if s.URL == "" || u.phonesAddr != s.URL || u.phones != pairYes {
+		test.Disable() // no phone paired, or not known yet
+	}
+	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(choose, test, widget.NewButton("Show log", u.onLog)), u.messageLabel())
 	if s.KeysFixed || s.URLFixed || s.AuthFixed || s.TTLFixed {
 		body.Add(muted("Greyed out: named in the configuration file (" + agentConfigHint() + ")."))
 	}
@@ -717,7 +724,7 @@ func (u *ui) onSaveSettings() {
 	auth, ttl := approvalName(u.approval.Selected), lifetimeSeconds(u.lifetime.Selected)
 	choosable := seen && s.Chosen != ""
 	newAddr := choosable && !s.URLFixed && addr != s.URL
-	newAuth := choosable && ((!s.AuthFixed && auth != s.Auth) || (!s.TTLFixed && ttl != s.TTL && auth != "remote"))
+	newAuth := choosable && ((!s.AuthFixed && auth != s.Auth) || (!s.TTLFixed && ttl != shownTTL(s)))
 	if newAddr && !isHTTPS(addr) {
 		u.say("The HEM address must start with https://")
 		return
@@ -738,7 +745,7 @@ func (u *ui) onSaveSettings() {
 		if s.AuthFixed {
 			auth = ""
 		}
-		if s.TTLFixed || auth == "remote" {
+		if s.TTLFixed {
 			ttl = 0
 		}
 		u.busy = true
@@ -800,7 +807,7 @@ func (u *ui) phoneHint(url string) string {
 	if url == u.phonesAddr {
 		switch u.phones {
 		case pairYes:
-			return "A phone is paired with this HEM: its Encedo Authenticator approves."
+			return "A phone is paired with this HEM."
 		case pairNone:
 			return "No phone is paired with this HEM - pair one in Encedo Manager."
 		}
@@ -836,6 +843,99 @@ var lifetimeChoices = []struct {
 }{
 	{"1 minute", 60}, {"5 minutes", 300}, {"15 minutes", 900},
 	{"1 hour", 3600}, {"4 hours", 4 * 3600}, {"12 hours", 12 * 3600},
+}
+
+// phoneDefaultTTL: what the Encedo Authenticator offers when the agent asks
+// for no lifetime (15 min).
+const phoneDefaultTTL = 900
+
+// shownTTL: the lifetime Settings shows - the agent's, else the default of
+// the way tokens are approved (the agent reports none for a phone left at
+// its own default).
+func shownTTL(s Status) int {
+	switch {
+	case s.TTL > 0:
+		return s.TTL
+	case s.Auth == "remote":
+		return phoneDefaultTTL
+	}
+	return 300
+}
+
+func lifetimeHint(auth string) string {
+	switch auth {
+	case "remote":
+		return "Asked of the phone; it may choose another."
+	case "remote+password":
+		return "How long one login signs; the phone is asked for it too."
+	}
+	return "How long one password login signs."
+}
+
+// testPhonePage: the HEM sends eight digits to the paired phones, the
+// Authenticator shows them - a check that the phone gets what the HEM sends.
+func (u *ui) testPhonePage(s Status) fyne.CanvasObject {
+	body := vbox(heading("Test the phone"),
+		muted("The HEM sends eight digits to the paired phone."),
+		muted("The Encedo Authenticator shows them; nothing changes."),
+		form(field("Password", u.pass, "The HEM password: sending the test needs a login.")),
+		u.messageLabel())
+	send := primary("Send", u.onTestPhone)
+	if u.busy {
+		send.Disable()
+	}
+	return frame(body, buttons(nil, widget.NewButton("Back", func() { u.go2(pageSettings) }), send))
+}
+
+func (u *ui) onTestPhone() {
+	s, _, _ := u.snapshot()
+	if u.busy || s.URL == "" {
+		return
+	}
+	if u.pass.Text == "" {
+		u.say(humanError(errNoPassword))
+		return
+	}
+	pass := []byte(u.pass.Text)
+	u.pass.SetText("")
+	u.busy, u.message = true, "Sending..."
+	u.renderWindow()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		code, sent, err := testPhones(ctx, s.URL, pass)
+		clear(pass)
+		fyne.Do(func() {
+			u.busy = false
+			switch {
+			case err != nil:
+				u.say(testPhoneError(err))
+			case sent == 0:
+				u.say("The HEM has a paired phone, but the test did not go out - try again in a minute.")
+			default:
+				u.say(fmt.Sprintf("Sent. The phone should show %s %s.", code[:4], code[4:]))
+			}
+		})
+	}()
+}
+
+// testPhoneError: the broker's answers to a test, said plainly.
+func testPhoneError(err error) string {
+	var he *hem.HemError
+	if errors.As(err, &he) {
+		switch he.Status {
+		case 409:
+			return "The phone no longer gets messages - pair it again in Encedo Manager."
+		case 429:
+			return "Tested a moment ago - try again in a minute."
+		case 502:
+			return "The message service failed - try again later."
+		}
+	}
+	if errors.Is(err, errNoPhone) {
+		return "No phone is paired with this HEM - pair one in Encedo Manager."
+	}
+	return "Not sent: " + humanError(err)
 }
 
 func lifetimeLabel(secs int) string {

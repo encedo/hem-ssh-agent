@@ -8,7 +8,7 @@
 //! url  = "https://my.ence.do"
 //! auth = "remote"        # "password" (default) | "remote" | "remote+password"
 //! uv   = "bio"           # remote: "bio" (default) | "pin" | "none"
-//! ttl  = 300             # password: token lifetime in seconds
+//! ttl  = 300             # token lifetime in seconds; the phone is asked for it (60 s at least)
 //! approve_timeout = 90   # remote: seconds to wait for the phone
 //! # listen = '\\.\pipe\openssh-ssh-agent'
 //! # control = '\\.\pipe\hem-ssh-agent-control'   # the GUI's channel
@@ -105,6 +105,9 @@ pub const DEFAULT_TTL: u32 = 300;
 /// The longest token the HEM issues: 12 h (firmware DEV-519).
 pub const MAX_TTL: u32 = 12 * 3600;
 
+/// The shortest lifetime the phone is asked for (the HEM SDK takes 60..43200 s).
+pub const MIN_PHONE_TTL: u32 = 60;
+
 fn default_approve_timeout() -> u32 {
     90
 }
@@ -174,6 +177,8 @@ pub struct Merged {
     pub keys_fixed: bool,
     pub auth_fixed: bool,
     pub ttl_fixed: bool,
+    /// `ttl` named in the configuration or chosen in the window (not the default).
+    pub ttl_given: bool,
 }
 
 /// The chosen keys count only with the address they were picked from: an
@@ -199,6 +204,7 @@ pub fn merge(cfg: &Config, chosen: &Chosen) -> Merged {
         keys_fixed,
         auth_fixed: cfg.auth.is_some(),
         ttl_fixed: cfg.ttl.is_some(),
+        ttl_given: cfg.ttl.or(chosen.ttl).is_some(),
     }
 }
 
@@ -284,5 +290,6 @@ mod tests {
         assert_eq!((m.auth, m.ttl, m.auth_fixed, m.ttl_fixed), (AuthMode::Password, 60, true, true));
         let m = merge(&Config::default(), &Chosen::default());
         assert_eq!((m.auth, m.ttl), (AuthMode::Password, DEFAULT_TTL));
+        assert!(!m.ttl_given, "the default is not asked of the phone");
     }
 }

@@ -127,7 +127,7 @@ async fn phone_first_then_password() {
     let tok = hem.authorize_password(None, key_scopes(&[&found.kid]), AuthOptions::default()).await.unwrap();
     let key = load_key(&hem, &tok, &found.kid).await.unwrap();
 
-    let auth = Auth::Remote { uv: None, timeout: std::time::Duration::from_secs(60), password: Some(60) };
+    let auth = Auth::Remote { uv: None, timeout: std::time::Duration::from_secs(60), password: Some(60), ttl: None };
     let agent = HemAgent::new(Arc::new(Hem::new(&url, HemOptions::default()).unwrap()), vec![key.clone()], auth);
     let mut status = agent.subscribe();
     assert_eq!(status.borrow().auth, "remote+password");

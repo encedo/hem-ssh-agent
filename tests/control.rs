@@ -160,7 +160,7 @@ async fn reload_serves_the_new_choice() {
                 comment: "chosen".into(),
             };
             // The window's Settings chose the phone, the password as the fallback.
-            let auth = Auth::Remote { uv: None, timeout: std::time::Duration::from_secs(1), password: Some(120) };
+            let auth = Auth::Remote { uv: None, timeout: std::time::Duration::from_secs(1), password: Some(120), ttl: None };
             Ok(Served::new(Some(hem), vec![key], "https://127.0.0.1:9")
                 .fixed(false, false, Some("chosen.toml".into()))
                 .with_auth(auth, false, false))

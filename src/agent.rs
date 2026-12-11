@@ -71,7 +71,9 @@ pub enum Auth {
     /// password" while the phone is asked stops asking it and waits up to
     /// `timeout` for the window's token; `ssh-add -X` keeps the session secret
     /// until Lock, as password mode does. `None`: no password on this computer.
-    Remote { uv: Option<Uv>, timeout: std::time::Duration, password: Option<u32> },
+    /// `ttl`: the token lifetime asked of the phone, seconds (60..43200; the
+    /// person may choose another there); `None`: the phone's own default.
+    Remote { uv: Option<Uv>, timeout: std::time::Duration, password: Option<u32>, ttl: Option<u32> },
 }
 
 /// A token the phone wait ended with: from the phone (to be checked and
@@ -296,6 +298,14 @@ impl HemAgent {
         }
     }
 
+    /// The token lifetime asked of the phone, when one was set.
+    fn phone_ttl(&self) -> Option<u32> {
+        match self.served().auth {
+            Auth::Remote { ttl, .. } => ttl,
+            Auth::Password { .. } => None,
+        }
+    }
+
     fn wake_waits(&self) {
         self.wake.send_modify(|n| *n = n.wrapping_add(1));
     }
@@ -322,7 +332,7 @@ impl HemAgent {
             }
             .into(),
             url: sv.url.clone(),
-            ttl: self.password_ttl(),
+            ttl: self.password_ttl().or(self.phone_ttl()),
             keys: sv.keys.iter().map(|k| KeyInfo { kid: k.kid.clone(), comment: k.comment.clone() }).collect(),
             expires_at,
             source: expires_at.map(|_| st.source.to_owned()),
@@ -559,10 +569,10 @@ impl HemAgent {
             Auth::Password { .. } => {
                 return Err(HemError::new("auth_password_required", "agent locked: ssh-add -X or the window"));
             }
-            Auth::Remote { uv, timeout, .. } => {
+            Auth::Remote { uv, timeout, ttl, .. } => {
                 let locks = st.locks;
                 drop(st); // the window's token, Use password and Lock get through meanwhile
-                let got = self.approve(&sv, note, *uv, *timeout, locks).await;
+                let got = self.approve(&sv, note, *uv, *timeout, *ttl, locks).await;
                 let mut st = self.state.lock().await;
                 st.pending = None; // published with the sign's result
                 st.password_wait = None;
@@ -600,6 +610,7 @@ impl HemAgent {
         note: String,
         uv: Option<Uv>,
         timeout: std::time::Duration,
+        ttl: Option<u32>,
         locks: u64,
     ) -> hem_sdk::Result<Got> {
         let hem = sv.hem()?;
@@ -611,7 +622,7 @@ impl HemAgent {
         }
         let mut phone = Box::pin(async {
             hem.hem_checkin().await?;
-            let opts = RemoteOptions { require: uv, note: Some(note), poll_timeout: timeout, ..Default::default() };
+            let opts = RemoteOptions { require: uv, note: Some(note), poll_timeout: timeout, ttl, ..Default::default() };
             hem.authorize_remote(sv.scopes.clone(), opts).await
         });
         loop {

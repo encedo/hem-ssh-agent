@@ -39,7 +39,7 @@ func TestPagesFitTheWindow(t *testing.T) {
 	for i := range hemKeys {
 		hemKeys[i] = hemKey{KID: fmt.Sprintf("%032x", i), Label: "a key with a long label " + strings.Repeat("y", 30), PubKey: make([]byte, 32)}
 	}
-	pages := []page{pageStatus, pageUnlock, pageSignIn, pageKeys, pageNewKey, pageCreated, pageSetup, pageSettings}
+	pages := []page{pageStatus, pageUnlock, pageSignIn, pageKeys, pageNewKey, pageCreated, pageSetup, pageSettings, pageTestPhone}
 	for i, s := range states {
 		u.last, u.seen = s, true
 		for _, p := range pages {

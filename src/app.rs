@@ -362,10 +362,13 @@ fn served(cfg: &Config, chosen: Option<&Path>) -> Res<Served> {
         return Err(format!("ttl {}: 1..{} seconds (the HEM issues tokens of at most 12 h)", m.ttl, config::MAX_TTL).into());
     }
     let timeout = std::time::Duration::from_secs(cfg.approve_timeout.into());
+    // The phone is asked for the lifetime only when one was set (it offers
+    // 15 min otherwise), and for at least the minute it takes.
+    let phone_ttl = m.ttl_given.then_some(m.ttl.max(config::MIN_PHONE_TTL));
     let auth = match m.auth {
         AuthMode::Password => Auth::Password { ttl: m.ttl },
-        AuthMode::Remote => Auth::Remote { uv: uv(cfg.uv), timeout, password: None },
-        AuthMode::RemotePassword => Auth::Remote { uv: uv(cfg.uv), timeout, password: Some(m.ttl) },
+        AuthMode::Remote => Auth::Remote { uv: uv(cfg.uv), timeout, password: None, ttl: phone_ttl },
+        AuthMode::RemotePassword => Auth::Remote { uv: uv(cfg.uv), timeout, password: Some(m.ttl), ttl: phone_ttl },
     };
     let chosen = chosen.map(|p| p.display().to_string());
     Ok(Served::new(hem, keys, m.url.as_deref().unwrap_or(""))
@@ -432,9 +435,10 @@ async fn run(
             log::info!("unlocked; token lifetime {ttl} s; `ssh-add -x` locks");
         }
         Auth::Password { .. } => log::info!("locked: `ssh-add -X` and the HEM password unlock"),
-        Auth::Remote { uv, timeout, password } => log::info!(
-            "remote: each new token is approved on the phone (uv {uv:?}, wait {} s){}",
+        Auth::Remote { uv, timeout, password, ttl } => log::info!(
+            "remote: each new token is approved on the phone (uv {uv:?}, wait {} s, lifetime {}){}",
             timeout.as_secs(),
+            ttl.map_or("the phone's".to_string(), |t| format!("{t} s")),
             if password.is_some() { "; or the HEM password: Use password in the window, ssh-add -X" } else { "" }
         ),
     }

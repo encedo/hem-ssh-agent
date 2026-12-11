@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -146,6 +147,62 @@ func phonePaired(ctx context.Context, url string) pairing {
 		return pairNone
 	}
 	return pairUnknown
+}
+
+var errNoPhone = errors.New("no phone is paired with the HEM")
+
+// phonePID: the broker's id of a paired phone from its key's description -
+// the tail of the description's base64 after base64("EXTAID"), as Encedo
+// Manager reads it (the id is itself base64, written straight after the
+// prefix); "" for a key that is not a phone.
+func phonePID(descr []byte) string {
+	b := base64.StdEncoding.EncodeToString(descr)
+	p := base64.StdEncoding.EncodeToString([]byte(phonePrefix))
+	if len(b) > len(p) && strings.HasPrefix(b, p) {
+		return b[len(p):]
+	}
+	return ""
+}
+
+// testPhones logs in with the password (auth:ext:pair, check-in first: the
+// broker is needed anyway), finds the paired phones and sends each the same
+// eight digits. It returns them and how many phones the broker handed them to.
+func testPhones(ctx context.Context, url string, pass []byte) (string, int, error) {
+	c := hem.NewClient(url, hem.Config{DisableTokenCache: true})
+	defer c.ClearKeys()
+	if err := c.Checkin(ctx); err != nil {
+		return "", 0, err
+	}
+	tok, err := c.AuthPasswordScopes(ctx, pass, []string{"auth:ext:pair"}, 60)
+	if err != nil {
+		return "", 0, err
+	}
+	entries, err := c.SearchKeysAll(ctx, tok, []byte(phonePrefix), hem.SearchOpts{Match: hem.MatchPrefix})
+	var he *hem.HemError
+	if errors.As(err, &he) && he.Status == 404 {
+		err = errNoPhone
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	code, sent := "", 0
+	for _, e := range entries {
+		pid := phonePID(e.Descr)
+		if pid == "" {
+			continue
+		}
+		var ok bool
+		if code, ok, err = c.TestExtAuth(ctx, tok, pid, code); err != nil {
+			return "", 0, err
+		}
+		if ok {
+			sent++
+		}
+	}
+	if code == "" {
+		return "", 0, errNoPhone
+	}
+	return code, sent, nil
 }
 
 // complete reads the public keys the search left out, with one token for

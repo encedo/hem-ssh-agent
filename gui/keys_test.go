@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,5 +123,23 @@ func TestLifetimeLabels(t *testing.T) {
 		if approvalName(approvalLabel(a)) != a {
 			t.Errorf("approval %q", a)
 		}
+	}
+}
+
+// The pid is the tail of the description's base64, as Encedo Manager reads
+// it: "RVhUQUlE" (base64 of EXTAID) and the broker's pid straight after.
+func TestPhonePID(t *testing.T) {
+	descr, err := base64.StdEncoding.DecodeString("RVhUQUlEc29tZVBpZA==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := phonePID(descr); got != "c29tZVBpZA==" {
+		t.Errorf("phonePID = %q", got)
+	}
+	if got := phonePID([]byte("ETSSSH:laptop")); got != "" {
+		t.Errorf("an SSH key read as a phone: %q", got)
+	}
+	if got := phonePID([]byte("EXTAID")); got != "" {
+		t.Errorf("the prefix alone read as a phone: %q", got)
 	}
 }
