@@ -36,15 +36,25 @@ func TestRenderPages(t *testing.T) {
 		}
 		f.Close()
 	}
+	shot := func(name string) {
+		f, err := os.Create(filepath.Join(dir, name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, u.win.Canvas().Capture()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The message sits beside the buttons: the page keeps its height.
+	u.message = "Saved."
+	u.renderWindow()
+	shot("settings-saved")
+	u.message = "Saved, but the agent did not take it: the control channel did not answer in time."
+	u.renderWindow()
+	shot("settings-long-message")
 	u.go2(pageTestPhone)
 	u.message = "Sent. The phone should show 1234 5678."
 	u.renderWindow()
-	f, err := os.Create(filepath.Join(dir, "test-phone.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if err := png.Encode(f, u.win.Canvas().Capture()); err != nil {
-		t.Fatal(err)
-	}
+	shot("test-phone")
 }

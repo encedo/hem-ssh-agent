@@ -431,23 +431,50 @@ func gap(h float32) fyne.CanvasObject {
 	return r
 }
 
-// buttons: right-aligned, the main one last; lead (may be nil) on the left.
-func buttons(lead fyne.CanvasObject, bs ...fyne.CanvasObject) fyne.CanvasObject {
+// buttons: the page's footer - the buttons on the right, the main one last;
+// on the left lead (may be nil) and the page's message, so a message never
+// makes the page taller.
+func (u *ui) buttons(lead fyne.CanvasObject, bs ...fyne.CanvasObject) fyne.CanvasObject {
 	right := container.NewHBox(bs...)
-	if lead == nil {
-		return container.NewBorder(nil, nil, nil, right)
+	var msg fyne.CanvasObject
+	if u.message != "" {
+		// The window has one size: the room beside the buttons is known
+		// before the layout, so is the height the message wraps to.
+		room := float32(winW) - 2*margin - 2*theme.Padding() - right.MinSize().Width - theme.Padding()
+		if lead != nil {
+			room -= lead.MinSize().Width + theme.Padding()
+		}
+		msg = messageBox(u.message, room, 3)
 	}
-	return container.NewBorder(nil, nil, lead, right)
+	return container.NewBorder(nil, nil, lead, right, msg)
 }
 
-// messageLabel: the page's message, or nothing.
-func (u *ui) messageLabel() fyne.CanvasObject {
-	if u.message == "" {
-		return layout.NewSpacer()
-	}
-	l := widget.NewLabel(u.message)
+// messageBox: text wrapped to the given width, as tall as it needs but no
+// more than most lines - a longer one scrolls.
+func messageBox(text string, width float32, most int) fyne.CanvasObject {
+	l := widget.NewLabel(text)
 	l.Wrapping = fyne.TextWrapWord
-	return l
+	inner := theme.InnerPadding()
+	size, style := theme.TextSize(), fyne.TextStyle{}
+	lineH := fyne.MeasureText("Mg", size, style).Height
+	// Words wrap whole: count the lines word by word, as the label does.
+	lines, cur := 1, float32(0)
+	space := fyne.MeasureText(" ", size, style).Width
+	for _, w := range strings.Fields(text) {
+		ww := fyne.MeasureText(w, size, style).Width
+		switch {
+		case cur == 0:
+			cur = ww
+		case cur+space+ww <= width-2*inner:
+			cur += space + ww
+		default:
+			lines, cur = lines+1, ww
+		}
+	}
+	lines = min(lines, most)
+	box := container.NewVScroll(l)
+	box.SetMinSize(fyne.NewSize(0, float32(lines)*lineH+2*inner))
+	return box
 }
 
 // steps: the setup's progress (n of 3), nil outside the setup.
@@ -498,7 +525,6 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 		}
 		body.Add(widget.NewCard("", "", keys))
 	}
-	body.Add(u.messageLabel())
 	var bs []fyne.CanvasObject
 	if seen && canChoose(s) {
 		bs = append(bs, widget.NewButton("Keys...", func() { u.openKeys(s.URL, false) }))
@@ -515,13 +541,13 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 	if seen && canUnlockPhone(s) {
 		lead = link("Approve on phone", u.onUnlockPhone)
 	}
-	return frame(container.NewVScroll(body), buttons(lead, bs...))
+	return frame(container.NewVScroll(body), u.buttons(lead, bs...))
 }
 
 // --- Unlock ---
 
 func (u *ui) unlockPage(s Status) fyne.CanvasObject {
-	body := vbox(muted(host(s.URL)), form(field("Password", u.pass, ""), field("Remember", u.keepNow, "")), u.messageLabel())
+	body := vbox(muted(host(s.URL)), form(field("Password", u.pass, ""), field("Remember", u.keepNow, "")))
 	var lead fyne.CanvasObject
 	if canUnlockPhone(s) {
 		lead = link("Approve on phone instead", u.onUnlockPhone)
@@ -530,7 +556,7 @@ func (u *ui) unlockPage(s Status) fyne.CanvasObject {
 	if u.busy {
 		b.Disable()
 	}
-	return frame(body, buttons(lead, b))
+	return frame(body, u.buttons(lead, b))
 }
 
 func (u *ui) onUnlock() {
@@ -603,13 +629,12 @@ func (u *ui) setupPage(s Status) fyne.CanvasObject {
 	body := vbox(u.steps(1), heading("Where is your HEM?"),
 		muted("The address of your Encedo HEM, as in Encedo Manager."),
 		form(field("HEM address", u.addr, "")),
-		u.messageLabel(),
 		muted("Next: sign in with the HEM password or the phone, then pick an SSH key or make a new one. After that the window only unlocks."))
 	b := primary("Continue", u.onSetupContinue)
 	if u.busy {
 		b.Disable()
 	}
-	return frame(body, buttons(nil, b))
+	return frame(body, u.buttons(nil, b))
 }
 
 // onSetupContinue: the address answers as a HEM - then its keys.
@@ -678,7 +703,7 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	if s.URL == "" || u.phonesAddr != s.URL || u.phones != pairYes {
 		test.Disable() // no phone paired, or not known yet
 	}
-	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(choose, test, widget.NewButton("Show log", u.onLog)), u.messageLabel())
+	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(choose, test, widget.NewButton("Show log", u.onLog)))
 	if s.KeysFixed || s.URLFixed || s.AuthFixed || s.TTLFixed {
 		body.Add(muted("Greyed out: named in the configuration file (" + agentConfigHint() + ")."))
 	}
@@ -686,7 +711,7 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	if u.busy {
 		save.Disable()
 	}
-	return frame(container.NewVScroll(body), buttons(nil, widget.NewButton("Close", func() { u.go2(pageStatus); u.win.Hide() }), save))
+	return frame(container.NewVScroll(body), u.buttons(nil, widget.NewButton("Close", func() { u.go2(pageStatus); u.win.Hide() }), save))
 }
 
 type disabler interface {
@@ -878,13 +903,12 @@ func (u *ui) testPhonePage(s Status) fyne.CanvasObject {
 	body := vbox(heading("Test the phone"),
 		muted("The HEM sends eight digits to the paired phone."),
 		muted("The Encedo Authenticator shows them; nothing changes."),
-		form(field("Password", u.pass, "The HEM password: sending the test needs a login.")),
-		u.messageLabel())
+		form(field("Password", u.pass, "The HEM password: sending the test needs a login.")))
 	send := primary("Send", u.onTestPhone)
 	if u.busy {
 		send.Disable()
 	}
-	return frame(body, buttons(nil, widget.NewButton("Back", func() { u.go2(pageSettings) }), send))
+	return frame(body, u.buttons(nil, widget.NewButton("Back", func() { u.go2(pageSettings) }), send))
 }
 
 func (u *ui) onTestPhone() {
@@ -1046,8 +1070,7 @@ func (u *ui) signIn(then func(pass []byte)) {
 func (u *ui) signInPage(s Status) fyne.CanvasObject {
 	body := vbox(u.steps(2), heading("Sign in to the HEM"),
 		muted("To list its SSH keys and read their public keys - "+host(u.ksAddr)),
-		form(field("Password", u.pass, "")),
-		u.messageLabel())
+		form(field("Password", u.pass, "")))
 	var lead fyne.CanvasObject
 	if u.ks != nil && u.ks.phone {
 		lead = link("Approve on phone instead", func() {
@@ -1057,7 +1080,7 @@ func (u *ui) signInPage(s Status) fyne.CanvasObject {
 			}
 		})
 	}
-	return frame(body, buttons(lead, widget.NewButton("Cancel", u.cancelKeys), primary("Sign in", u.onSignIn)))
+	return frame(body, u.buttons(lead, widget.NewButton("Cancel", u.cancelKeys), primary("Sign in", u.onSignIn)))
 }
 
 func (u *ui) onSignIn() {
@@ -1114,10 +1137,10 @@ func (u *ui) keysPage() fyne.CanvasObject {
 		// How long the password typed here keeps the agent unlocked.
 		row = container.NewBorder(nil, nil, add, container.NewHBox(widget.NewLabel("Remember"), u.keepNow))
 	}
-	body := container.NewBorder(top, vbox(row, u.messageLabel()), nil, nil, container.NewVScroll(list))
+	body := container.NewBorder(top, row, nil, nil, container.NewVScroll(list))
 	u.useBtn = primary("", u.onUseKeys)
 	u.countTicked()
-	return frame(body, buttons(nil, widget.NewButton("Cancel", u.cancelKeys), u.useBtn))
+	return frame(body, u.buttons(nil, widget.NewButton("Cancel", u.cancelKeys), u.useBtn))
 }
 
 // countTicked: the main button says how many keys it serves.
@@ -1498,7 +1521,7 @@ func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
 		items = append(items, field("Password", u.pass, ""))
 	}
 	info := container.NewBorder(nil, nil, widget.NewIcon(theme.InfoIcon()), nil, muted("Ed25519, made inside the HEM - it never leaves it. Ticked for use at once."))
-	body := vbox(heading("New SSH key"), form(items...), info, u.messageLabel())
+	body := vbox(heading("New SSH key"), form(items...), info)
 	var lead fyne.CanvasObject
 	if needPass && u.ks.phone {
 		lead = link("Approve on phone instead", func() { u.createKey(nil) })
@@ -1507,7 +1530,7 @@ func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
 	if u.busy {
 		b.Disable()
 	}
-	return frame(body, buttons(lead, widget.NewButton("Cancel", func() {
+	return frame(body, u.buttons(lead, widget.NewButton("Cancel", func() {
 		u.page, u.message = pageKeys, ""
 		u.renderWindow()
 	}), b))
@@ -1585,7 +1608,7 @@ func (u *ui) createKey(pass []byte) {
 func (u *ui) createdPage() fyne.CanvasObject {
 	k := u.created
 	if k == nil {
-		return frame(layout.NewSpacer(), buttons(nil, primary("Done", func() { u.page = pageKeys; u.renderWindow() })))
+		return frame(layout.NewSpacer(), u.buttons(nil, primary("Done", func() { u.page = pageKeys; u.renderWindow() })))
 	}
 	ok := widget.NewIcon(theme.NewSuccessThemedResource(theme.ConfirmIcon()))
 	head := container.NewBorder(nil, nil, ok, nil,
@@ -1601,9 +1624,8 @@ func (u *ui) createdPage() fyne.CanvasObject {
 	pub.SizeName = theme.SizeNameCaptionText
 	body := vbox(head, widget.NewSeparator(), bold("Public key"), widget.NewCard("", "", pub),
 		container.NewHBox(u.copyButton(k.KID)),
-		muted("GitHub: Settings > SSH and GPG keys > New SSH key - paste it as an Authentication key and again as a Signing key."),
-		u.messageLabel())
-	return frame(container.NewVScroll(body), buttons(nil, primary("Done", func() {
+		muted("GitHub: Settings > SSH and GPG keys > New SSH key - paste it as an Authentication key and again as a Signing key."))
+	return frame(container.NewVScroll(body), u.buttons(nil, primary("Done", func() {
 		u.page, u.message = pageKeys, ""
 		u.renderWindow()
 	})))
