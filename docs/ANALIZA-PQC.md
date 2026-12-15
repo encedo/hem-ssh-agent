@@ -126,8 +126,18 @@ tylko nazwa, commit OpenSSH 27eaaf0 z 2026-09-02):
   pamięci), wymiana kluczy `mlkem768x25519-sha256`. `ssh-keygen -Y sign` /
   `-Y verify` (podpis git) też przechodzi.
 
-Nie zrobione: nazwa z 10.6 bez `@` (przeszkoda `ssh-key` 0.6), okno (tworzenie
-i wybór pary; Copy dla takiego klucza jest ukryty), pomiar na PPA.
+Gałąź `pqc-ssh-key-07` (decyzja do podjęcia): `ssh-agent-lib` z gita (main
+5553eaa, 2026-12-14, bez wydania) i `ssh-key` 0.7 z feature `mldsa`, które zna
+`ssh-mldsa44-ed25519` z 10.6 (`KeyData::MlDsa44Ed25519`) i ma własny weryfikator
+hybrydy, testowany na wektorach z OpenSSH. Agent podaje klucz pod obiema
+nazwami (OpenSSH pomija typy, których nie zna - authfd.c), podpis niesie nazwę,
+o którą pytał klient. Sprawdzone: weryfikator `ssh-key` przyjmuje podpis z HEM
+(test na żywo), OpenSSH 10.5 widzi jeden klucz, loguje się i podpisuje git.
+Klienta i serwera 10.6 nie uruchomiłem (budowa OpenSSH ze źródeł zablokowana
+w tej sesji). `rust-version` 1.88 (wymóg `ssh-agent-lib` main).
+
+Nie zrobione: okno (tworzenie i wybór pary; Copy dla takiego klucza jest
+ukryty), pomiar na PPA, test z OpenSSH 10.6.
 
 ## Do potwierdzenia
 

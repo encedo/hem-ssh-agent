@@ -23,7 +23,7 @@
 //! [[key]]
 //! kid    = "39697d0882ee3ce50c9c0380f97aef8d"   # MLDSA44
 //! kid2   = "af6c0dc2ccf97d2f691561620496cd1c"   # ED25519
-//! pubkey = "ssh-mldsa44-ed25519@openssh.com AAAA... label"
+//! pubkey = "ssh-mldsa44-ed25519 AAAA... label"   # or the 10.4 / 10.5 name
 //! ```
 //!
 //! `url`, `[[key]]`, `auth` and `ttl` fix the HEM, the keys, how tokens are
@@ -230,21 +230,23 @@ impl KeyConfig {
             }
         }
         let pk = PublicKey::from_openssh(self.pubkey.trim()).map_err(|e| format!("key {}: pubkey: {e}", self.kid))?;
-        let ok = match self.kid2 {
-            None => matches!(pk.key_data(), KeyData::Ed25519(_)),
-            Some(_) => crate::composite::is_composite(pk.key_data()),
+        let public = match self.kid2 {
+            None if matches!(pk.key_data(), KeyData::Ed25519(_)) => Some(pk.key_data().clone()),
+            None => None,
+            // Either name; served under both.
+            Some(_) => crate::composite::normalise(pk.key_data()),
         };
-        if !ok {
+        let Some(public) = public else {
             return Err(match self.kid2 {
                 None => format!("key {}: only ssh-ed25519 is supported (or a composite key with kid2)", self.kid),
                 Some(_) => format!("key {}: kid2 makes it a composite key; pubkey must be {}", self.kid, crate::composite::ALG),
             });
-        }
+        };
         Ok(AgentKey {
             kid: self.kid.to_lowercase(),
             kid2: self.kid2.as_ref().map(|k| k.to_lowercase()),
-            public: pk.key_data().clone(),
-            comment: pk.comment().to_owned(),
+            public,
+            comment: pk.comment().as_str_lossy().to_owned(),
         })
     }
 }

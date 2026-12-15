@@ -56,7 +56,7 @@ enum Cmd {
         #[arg(long)]
         kid: String,
         /// A composite key's Ed25519 half (an Ed25519 key of its own): the
-        /// line is then `ssh-mldsa44-ed25519@openssh.com` (see docs/ANALIZA-PQC.md).
+        /// line is then `ssh-mldsa44-ed25519` (see docs/ANALIZA-PQC.md).
         #[arg(long)]
         kid2: Option<String>,
     },
@@ -337,6 +337,11 @@ async fn pubkey(cfg: Option<Config>, url_flag: Option<String>, kid: String, kid2
         None => load_key(&hem, &tok, &kid).await?,
     };
     println!("{}", key.openssh());
+    if let Some(old) = crate::composite::experimental(&key.public) {
+        // For servers with OpenSSH 10.4 / 10.5: the same key under their name.
+        let line = ssh_key::PublicKey::new(old, key.comment.as_str()).to_openssh().map_err(|e| e.to_string())?;
+        eprintln!("OpenSSH 10.4 / 10.5 servers (authorized_keys):\n{line}");
+    }
     Ok(())
 }
 

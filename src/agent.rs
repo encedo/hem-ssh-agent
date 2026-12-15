@@ -32,7 +32,7 @@ pub struct AgentKey {
 impl AgentKey {
     /// The key as an OpenSSH public key line (`authorized_keys`, GitHub, `allowed_signers`).
     pub fn openssh(&self) -> String {
-        PublicKey::new(self.public.clone(), &self.comment)
+        PublicKey::new(self.public.clone(), self.comment.as_str())
             .to_openssh()
             .expect("a public key the agent serves always encodes")
     }
@@ -229,9 +229,15 @@ impl Served {
         self.hem.as_deref().ok_or_else(|| HemError::new("not_configured", "no HEM chosen yet (the window: Choose keys)"))
     }
 
-    fn find(&self, credential: &PublicCredential) -> Option<&AgentKey> {
+    /// The key a request names, and whether it named a composite key by
+    /// its OpenSSH 10.4 / 10.5 name (`src/composite.rs`).
+    fn find(&self, credential: &PublicCredential) -> Option<(&AgentKey, bool)> {
         let PublicCredential::Key(wanted) = credential else { return None };
-        self.keys.iter().find(|k| &k.public == wanted)
+        if let Some(k) = self.keys.iter().find(|k| &k.public == wanted) {
+            return Some((k, false));
+        }
+        let wanted = crate::composite::normalise(wanted)?;
+        self.keys.iter().find(|k| k.public == wanted).map(|k| (k, true))
     }
 
     /// Drops the session secret and the cached tokens of its `Hem`.
@@ -751,13 +757,19 @@ impl Session for HemAgent {
             .served()
             .keys
             .iter()
-            .map(|k| Identity { credential: PublicCredential::Key(k.public.clone()), comment: k.comment.clone() })
+            .flat_map(|k| {
+                // A composite key under both names: each OpenSSH skips the one it does not know.
+                let old = crate::composite::experimental(&k.public);
+                std::iter::once(k.public.clone())
+                    .chain(old)
+                    .map(|public| Identity { credential: PublicCredential::Key(public), comment: k.comment.clone() })
+            })
             .collect())
     }
 
     async fn sign(&mut self, req: SignRequest) -> Result<Signature, AgentError> {
         let sv = self.served();
-        let Some(key) = sv.find(&req.credential) else {
+        let Some((key, experimental)) = sv.find(&req.credential) else {
             log::info!("sign: key not served by this agent");
             return Err(AgentError::Failure);
         };
@@ -779,7 +791,7 @@ impl Session for HemAgent {
                 .exdsa_sign(&token, &key.kid, &req.data, SignOptions::default())
                 .await
                 .and_then(|s| Signature::new(Algorithm::Ed25519, s).map_err(|e| HemError::new("bad_response", e.to_string()))),
-            Some(kid2) => sign_composite(hem, &token, &key.kid, kid2, &req.data).await,
+            Some(kid2) => sign_composite(hem, &token, &key.kid, kid2, &req.data, experimental).await,
         };
         let sig = match sig {
             Ok(s) => s,
@@ -815,12 +827,19 @@ impl Session for HemAgent {
 }
 
 /// A composite key's signature: both HEM keys sign M' (`src/composite.rs`).
-async fn sign_composite(hem: &Hem, token: &str, kid: &str, kid2: &str, data: &[u8]) -> hem_sdk::Result<Signature> {
+async fn sign_composite(
+    hem: &Hem,
+    token: &str,
+    kid: &str,
+    kid2: &str,
+    data: &[u8],
+    experimental: bool,
+) -> hem_sdk::Result<Signature> {
     let m = crate::composite::m_prime(data);
     let opts = MldsaOptions { ctx: Some(crate::composite::LABEL.to_vec()), ..Default::default() };
     let dsa = hem.mldsa_sign(token, kid, &m, opts).await?;
     let ed = hem.exdsa_sign(token, kid2, &m, SignOptions::default()).await?;
-    crate::composite::signature(&dsa, &ed).map_err(|e| HemError::new("bad_response", e))
+    crate::composite::signature(&dsa, &ed, experimental).map_err(|e| HemError::new("bad_response", e))
 }
 
 fn now() -> i64 {

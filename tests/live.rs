@@ -208,23 +208,28 @@ async fn composite_key_signs() {
     let tok = hem.authorize_password(None, key_scopes(&[&kid, &kid2]), AuthOptions::default()).await.unwrap();
     let key = load_composite(&hem, &tok, &kid, &kid2).await.unwrap();
     eprintln!("{}", key.openssh());
-    assert!(key.openssh().starts_with("ssh-mldsa44-ed25519@openssh.com AAAA"));
-    let KeyData::Other(blob) = key.public.clone() else { panic!("not opaque") };
-    let (mldsa_pk, ed_pk) = blob.as_ref().split_at(composite::MLDSA44_PK);
+    assert!(key.openssh().starts_with("ssh-mldsa44-ed25519 AAAA"));
+    let KeyData::MlDsa44Ed25519(pk) = key.public.clone() else { panic!("not ssh-mldsa44-ed25519") };
+    let blob = pk.to_bytes();
+    let (mldsa_pk, ed_pk) = blob.split_at(composite::MLDSA44_PK);
 
     let agent_hem = Arc::new(Hem::new(&url, HemOptions::default()).unwrap());
     let mut agent = HemAgent::new(agent_hem, vec![key.clone()], Auth::Password { ttl: 60 });
     agent.unlock(password.clone()).await.unwrap();
+    // Listed under both names (OpenSSH 10.6, and 10.4 / 10.5).
     let ids = agent.request_identities().await.unwrap();
-    assert_eq!(ids.len(), 1);
+    let old = composite::experimental(&key.public).unwrap();
+    assert_eq!(ids.len(), 2);
     assert_eq!(ids[0].credential, PublicCredential::Key(key.public.clone()));
+    assert_eq!(ids[1].credential, PublicCredential::Key(old.clone()));
 
     let data = b"hem-ssh-agent composite test: data to sign".repeat(8);
     let sig = agent
         .sign(SignRequest { credential: PublicCredential::Key(key.public.clone()), data: data.clone(), flags: 0 })
         .await
         .unwrap();
-    assert_eq!(sig.algorithm(), composite::algorithm());
+    assert_eq!(sig.algorithm(), Algorithm::MlDsa44Ed25519);
+    signature::Verifier::verify(&key.public, &data, &sig).expect("ssh-key's composite verifier accepts it");
     let (msig, esig) = sig.as_bytes().split_at(composite::MLDSA44_SIG);
 
     let m = composite::m_prime(&data);
@@ -234,4 +239,12 @@ async fn composite_key_signs() {
     assert!(vk.verify_with_context(&m, composite::LABEL, &ms), "the ML-DSA half verifies");
     let ek = ed25519_dalek::VerifyingKey::from_bytes(ed_pk.try_into().unwrap()).unwrap();
     ek.verify_strict(&m, &ed25519_dalek::Signature::from_bytes(esig.try_into().unwrap())).expect("the Ed25519 half verifies");
+
+    // Asked by its 10.4 / 10.5 name: the same signature under that name.
+    let old_sig = agent
+        .sign(SignRequest { credential: PublicCredential::Key(old), data: data.clone(), flags: 0 })
+        .await
+        .unwrap();
+    assert_eq!(old_sig.algorithm().as_str(), composite::ALG_EXPERIMENTAL);
+    assert_eq!(old_sig.as_bytes().len(), sig.as_bytes().len());
 }
