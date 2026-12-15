@@ -17,6 +17,13 @@
 //! [[key]]
 //! kid    = "9904cd6be703202a186dd8a2d1bfdb74"
 //! pubkey = "ssh-ed25519 AAAA... label"   # the output of `hem-ssh-agent pubkey`
+//!
+//! # A post-quantum composite key (src/composite.rs): an MLDSA44 key and an
+//! # Ed25519 key of its own; `pubkey --kid <kid> --kid2 <kid2>` prints the line.
+//! [[key]]
+//! kid    = "39697d0882ee3ce50c9c0380f97aef8d"   # MLDSA44
+//! kid2   = "af6c0dc2ccf97d2f691561620496cd1c"   # ED25519
+//! pubkey = "ssh-mldsa44-ed25519@openssh.com AAAA... label"
 //! ```
 //!
 //! `url`, `[[key]]`, `auth` and `ttl` fix the HEM, the keys, how tokens are
@@ -64,6 +71,10 @@ pub enum UvSetting {
 pub struct KeyConfig {
     pub kid: String,
     pub pubkey: String,
+    /// A composite key (`ssh-mldsa44-ed25519@openssh.com`): `kid` is the
+    /// ML-DSA-44 half, this the Ed25519 half (`src/composite.rs`).
+    #[serde(default)]
+    pub kid2: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -209,17 +220,32 @@ pub fn merge(cfg: &Config, chosen: &Chosen) -> Merged {
 }
 
 impl KeyConfig {
-    /// The key as the agent serves it. Only `ssh-ed25519` for now; the kid
-    /// must be 32 hex characters. The comment is the one in the line.
+    /// The key as the agent serves it: `ssh-ed25519`, or with `kid2` a
+    /// composite `ssh-mldsa44-ed25519@openssh.com`. Kids are 32 hex
+    /// characters. The comment is the one in the line.
     pub fn agent_key(&self) -> Result<AgentKey, String> {
-        if self.kid.len() != 32 || !self.kid.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("key {}: kid is 32 hex characters", self.kid));
+        for kid in std::iter::once(&self.kid).chain(self.kid2.as_ref()) {
+            if kid.len() != 32 || !kid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!("key {kid}: kid is 32 hex characters"));
+            }
         }
         let pk = PublicKey::from_openssh(self.pubkey.trim()).map_err(|e| format!("key {}: pubkey: {e}", self.kid))?;
-        if !matches!(pk.key_data(), KeyData::Ed25519(_)) {
-            return Err(format!("key {}: only ssh-ed25519 is supported", self.kid));
+        let ok = match self.kid2 {
+            None => matches!(pk.key_data(), KeyData::Ed25519(_)),
+            Some(_) => crate::composite::is_composite(pk.key_data()),
+        };
+        if !ok {
+            return Err(match self.kid2 {
+                None => format!("key {}: only ssh-ed25519 is supported (or a composite key with kid2)", self.kid),
+                Some(_) => format!("key {}: kid2 makes it a composite key; pubkey must be {}", self.kid, crate::composite::ALG),
+            });
         }
-        Ok(AgentKey { kid: self.kid.to_lowercase(), public: pk.key_data().clone(), comment: pk.comment().to_owned() })
+        Ok(AgentKey {
+            kid: self.kid.to_lowercase(),
+            kid2: self.kid2.as_ref().map(|k| k.to_lowercase()),
+            public: pk.key_data().clone(),
+            comment: pk.comment().to_owned(),
+        })
     }
 }
 
@@ -247,9 +273,9 @@ mod tests {
 
     #[test]
     fn refuses_bad_keys() {
-        let bad_kid = KeyConfig { kid: "xyz".into(), pubkey: LINE.into() };
+        let bad_kid = KeyConfig { kid: "xyz".into(), pubkey: LINE.into(), kid2: None };
         assert!(bad_kid.agent_key().is_err());
-        let bad_line = KeyConfig { kid: "9904cd6be703202a186dd8a2d1bfdb74".into(), pubkey: "ssh-ed25519 !!".into() };
+        let bad_line = KeyConfig { kid: "9904cd6be703202a186dd8a2d1bfdb74".into(), pubkey: "ssh-ed25519 !!".into(), kid2: None };
         assert!(bad_line.agent_key().is_err());
         assert!(toml::from_str::<Config>("url = \"x\"\nauth = \"telepathy\"").is_err());
         let both: Config = toml::from_str("url = \"x\"\nauth = \"remote+password\"").unwrap();
@@ -258,7 +284,7 @@ mod tests {
 
     #[test]
     fn the_configuration_wins_over_the_choice() {
-        let key = |kid: &str| KeyConfig { kid: kid.into(), pubkey: LINE.into() };
+        let key = |kid: &str| KeyConfig { kid: kid.into(), pubkey: LINE.into(), kid2: None };
         let chosen = Chosen { url: Some("https://a".into()), keys: vec![key("c")], ..Chosen::default() };
         // Nothing in the file: the window's choice.
         let m = merge(&Config::default(), &chosen);

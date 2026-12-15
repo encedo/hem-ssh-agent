@@ -107,6 +107,28 @@ Czas: podpis ML-DSA na mikrokontrolerze HEM trwa dłużej niż Ed25519. Nie mier
 5. Okno: tworzenie i wybór pary.
 6. `ssh-mldsa87-p384` dopiero wtedy, gdy wejdzie do wydania OpenSSH.
 
+## Prototyp (2026-12-16)
+
+Zbudowany i sprawdzony na tym Macu (OpenSSH 10.5p1, nazwa eksperymentalna
+`ssh-mldsa44-ed25519@openssh.com`, format taki sam jak w 10.6 - zmieniła się
+tylko nazwa, commit OpenSSH 27eaaf0 z 2026-09-02):
+
+- `hem-sdk-rust`: `mldsa_sign` / `mldsa_verify` (jak hem-sdk-js).
+- Agent (`src/composite.rs`): `[[key]]` z `kid` (MLDSA44) i `kid2` (nowy
+  ED25519), `hem-ssh-agent pubkey --kid .. --kid2 ..` wypisuje linię klucza.
+  Podpis: M' liczy agent, HEM podpisuje M' dwa razy (ML-DSA-44 z `ctx` =
+  etykieta, Ed25519), agent skleja. Token: dwa scope `keymgmt:use`.
+- Test `composite_key_signs` (symulator): oba podpisy weryfikują niezależne
+  biblioteki (RustCrypto `ml-dsa`, `ed25519-dalek`) tak, jak robi to OpenSSH.
+- OpenSSH od początku do końca: prywatny sshd 10.5 na 127.0.0.1:22222 z
+  `PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519@openssh.com` - "Accepted
+  publickey ... MLDSA44-ED25519", logowanie ~0,4 s z symulatorem (token w
+  pamięci), wymiana kluczy `mlkem768x25519-sha256`. `ssh-keygen -Y sign` /
+  `-Y verify` (podpis git) też przechodzi.
+
+Nie zrobione: nazwa z 10.6 bez `@` (przeszkoda `ssh-key` 0.6), okno (tworzenie
+i wybór pary; Copy dla takiego klucza jest ukryty), pomiar na PPA.
+
 ## Do potwierdzenia
 
 - Czas podpisu ML-DSA-44 i ML-DSA-87 na PPA i EPA.

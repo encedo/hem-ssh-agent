@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use hem_sdk::{jwt_parse, AuthOptions, Hem, HemError, RemoteOptions, Scope, SignOptions, Uv};
+use hem_sdk::{jwt_parse, AuthOptions, Hem, HemError, MldsaOptions, RemoteOptions, Scope, SignOptions, Uv};
 use ssh_agent_lib::agent::Session;
 use ssh_agent_lib::error::AgentError;
 use ssh_agent_lib::proto::{Identity, PublicCredential, SignRequest};
@@ -16,10 +16,14 @@ use zeroize::Zeroizing;
 use crate::control::{KeyInfo, Last, Pending, Status};
 use crate::note::{computer_name, note, unlock_note};
 
-/// One HEM key served by the agent: its kid and the public half.
+/// One SSH key served by the agent: its HEM key(s) and the public half.
 #[derive(Clone, Debug)]
 pub struct AgentKey {
+    /// The HEM key: Ed25519, or the ML-DSA-44 half of a composite key.
     pub kid: String,
+    /// A composite key's Ed25519 half (`src/composite.rs`); `None`: an
+    /// Ed25519 key of its own.
+    pub kid2: Option<String>,
     pub public: KeyData,
     /// The comment `ssh-add -l` shows (the HEM label, or the config line's).
     pub comment: String,
@@ -30,12 +34,26 @@ impl AgentKey {
     pub fn openssh(&self) -> String {
         PublicKey::new(self.public.clone(), &self.comment)
             .to_openssh()
-            .expect("an Ed25519 public key always encodes")
+            .expect("a public key the agent serves always encodes")
+    }
+
+    /// The HEM keys it signs with: one, or two for a composite key.
+    pub fn kids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.kid.as_str()).chain(self.kid2.as_deref())
+    }
+
+    /// As the log and errors name it: `kid`, or `kid+kid2`.
+    pub fn name(&self) -> String {
+        match &self.kid2 {
+            Some(k2) => format!("{}+{k2}", self.kid),
+            None => self.kid.clone(),
+        }
     }
 }
 
 /// The token scopes the agent needs for its keys: one `keymgmt:use:<kid>` each.
-/// One token carries them all (the device takes up to 8 scopes).
+/// One token carries them all (the device takes up to 8 scopes; a composite
+/// key takes two).
 pub fn key_scopes<S: AsRef<str>>(kids: &[S]) -> Vec<String> {
     kids.iter().map(|k| format!("keymgmt:use:{}", k.as_ref())).collect()
 }
@@ -55,7 +73,31 @@ pub async fn load_key(hem: &Hem, token: &str, kid: &str) -> hem_sdk::Result<Agen
         .pubkey
         .and_then(|p| p.try_into().ok())
         .ok_or_else(|| HemError::new("bad_response", format!("key {kid}: no 32-byte public key")))?;
-    Ok(AgentKey { kid: kid.to_owned(), public: KeyData::Ed25519(Ed25519PublicKey(pk)), comment: info.label })
+    Ok(AgentKey { kid: kid.to_owned(), kid2: None, public: KeyData::Ed25519(Ed25519PublicKey(pk)), comment: info.label })
+}
+
+/// Reads a composite key from the HEM: `kid` an ML-DSA-44 key, `kid2` an
+/// Ed25519 key of its own (`src/composite.rs`). The comment is `kid`'s label.
+///
+/// `token` needs `keymgmt:use:` for both (or `keymgmt:get`).
+pub async fn load_composite(hem: &Hem, token: &str, kid: &str, kid2: &str) -> hem_sdk::Result<AgentKey> {
+    let dsa = hem.get_key_public_info(token, kid).await?;
+    if dsa.key_type != "MLDSA44" {
+        return Err(HemError::new("invalid_arg", format!("key {kid} is {}; a composite key needs MLDSA44", dsa.key_type)));
+    }
+    let ed = load_key(hem, token, kid2).await?;
+    let KeyData::Ed25519(Ed25519PublicKey(ed_pk)) = ed.public else { unreachable!("load_key returns Ed25519") };
+    let dsa_pk = dsa.pubkey.ok_or_else(|| HemError::new("bad_response", format!("key {kid}: no public key")))?;
+    let public = crate::composite::public_key(&dsa_pk, &ed_pk).map_err(|e| HemError::new("bad_response", e))?;
+    Ok(AgentKey { kid: kid.to_owned(), kid2: Some(kid2.to_owned()), public, comment: dsa.label })
+}
+
+/// Reads `key`'s public half from the HEM again, one key or a composite pair.
+async fn reload_key(hem: &Hem, token: &str, key: &AgentKey) -> hem_sdk::Result<AgentKey> {
+    match &key.kid2 {
+        Some(k2) => load_composite(hem, token, &key.kid, k2).await,
+        None => load_key(hem, token, &key.kid).await,
+    }
 }
 
 /// How the agent gets its tokens.
@@ -140,7 +182,7 @@ pub struct Served {
 
 impl Served {
     pub fn new(hem: Option<Arc<Hem>>, keys: Vec<AgentKey>, url: &str) -> Self {
-        let scopes = key_scopes(&keys.iter().map(|k| k.kid.as_str()).collect::<Vec<_>>());
+        let scopes = key_scopes(&keys.iter().flat_map(AgentKey::kids).collect::<Vec<_>>());
         Served {
             hem,
             keys,
@@ -495,7 +537,7 @@ impl HemAgent {
         let sv = self.served();
         log::info!("reloaded: {} key(s) at {}", sv.keys.len(), if sv.url.is_empty() { "(no HEM)" } else { &sv.url });
         for k in &sv.keys {
-            log::info!("key {}: {}", k.kid, k.openssh());
+            log::info!("key {}: {}", k.name(), k.openssh());
         }
         self.publish(&st);
         Ok(())
@@ -683,17 +725,17 @@ impl HemAgent {
     async fn verify_keys(&self, sv: &Served, st: &mut State, token: &str) -> hem_sdk::Result<()> {
         let hem = sv.hem()?;
         for k in sv.keys.iter() {
-            if st.verified.contains(&k.kid) {
+            if st.verified.contains(&k.name()) {
                 continue;
             }
-            let hem_key = load_key(hem, token, &k.kid).await?;
+            let hem_key = reload_key(hem, token, k).await?;
             if hem_key.public != k.public {
                 return Err(HemError::new(
                     "invalid_arg",
-                    format!("key {}: the configured public key is not the HEM's", k.kid),
+                    format!("key {}: the configured public key is not the HEM's", k.name()),
                 ));
             }
-            st.verified.insert(k.kid.clone());
+            st.verified.insert(k.name());
         }
         Ok(())
     }
@@ -723,24 +765,32 @@ impl Session for HemAgent {
             return Err(AgentError::Failure); // no HEM chosen yet: no keys listed either
         };
         let what = note(&req.data, &key.comment, self.computer.as_deref());
-        log::info!("sign: {} - {what}", key.kid);
+        let name = key.name();
+        log::info!("sign: {name} - {what}");
         let token = match self.token(what.clone()).await {
             Ok(t) => t,
             Err(e) => {
                 self.record(&what, outcome(&e)).await;
-                return Err(failed(&key.kid, "token", e));
+                return Err(failed(&name, "token", e));
             }
         };
-        let sig = match hem.exdsa_sign(&token, &key.kid, &req.data, SignOptions::default()).await {
+        let sig = match &key.kid2 {
+            None => hem
+                .exdsa_sign(&token, &key.kid, &req.data, SignOptions::default())
+                .await
+                .and_then(|s| Signature::new(Algorithm::Ed25519, s).map_err(|e| HemError::new("bad_response", e.to_string()))),
+            Some(kid2) => sign_composite(hem, &token, &key.kid, kid2, &req.data).await,
+        };
+        let sig = match sig {
             Ok(s) => s,
             Err(e) => {
                 self.record(&what, "failed").await;
-                return Err(failed(&key.kid, "sign", e));
+                return Err(failed(&name, "sign", e));
             }
         };
-        log::info!("sign: {} done, {} bytes", key.kid, req.data.len());
+        log::info!("sign: {name} done, {} bytes", req.data.len());
         self.record(&what, "signed").await;
-        Signature::new(Algorithm::Ed25519, sig).map_err(AgentError::other)
+        Ok(sig)
     }
 
     /// `ssh-add -x`. The lock passphrase is not used: unlocking needs the
@@ -762,6 +812,15 @@ impl Session for HemAgent {
             AgentError::Failure
         })
     }
+}
+
+/// A composite key's signature: both HEM keys sign M' (`src/composite.rs`).
+async fn sign_composite(hem: &Hem, token: &str, kid: &str, kid2: &str, data: &[u8]) -> hem_sdk::Result<Signature> {
+    let m = crate::composite::m_prime(data);
+    let opts = MldsaOptions { ctx: Some(crate::composite::LABEL.to_vec()), ..Default::default() };
+    let dsa = hem.mldsa_sign(token, kid, &m, opts).await?;
+    let ed = hem.exdsa_sign(token, kid2, &m, SignOptions::default()).await?;
+    crate::composite::signature(&dsa, &ed).map_err(|e| HemError::new("bad_response", e))
 }
 
 fn now() -> i64 {

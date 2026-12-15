@@ -52,9 +52,13 @@ enum Cmd {
     Pubkey {
         #[arg(long, env = "HEM_URL")]
         url: Option<String>,
-        /// Key ID (32 hex characters).
+        /// Key ID (32 hex characters); of a composite key, the ML-DSA-44 half.
         #[arg(long)]
         kid: String,
+        /// A composite key's Ed25519 half (an Ed25519 key of its own): the
+        /// line is then `ssh-mldsa44-ed25519@openssh.com` (see docs/ANALIZA-PQC.md).
+        #[arg(long)]
+        kid2: Option<String>,
     },
     /// Run the agent for the keys in the configuration file.
     Run {
@@ -147,7 +151,7 @@ fn finish(r: Res<()>) -> ExitCode {
 async fn dispatch(cli: Cli, background: bool) -> Res<()> {
     match cli.cmd {
         Cmd::Keys { url } => keys(load_config(cli.config, false)?, url).await,
-        Cmd::Pubkey { url, kid } => pubkey(load_config(cli.config, false)?, url, kid).await,
+        Cmd::Pubkey { url, kid, kid2 } => pubkey(load_config(cli.config, false)?, url, kid, kid2).await,
         Cmd::Run { login, listen, control, .. } => {
             // No file at the default place: password mode, the HEM and the
             // keys from the window (chosen.toml). A --config that is not
@@ -324,17 +328,22 @@ async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
     Ok(())
 }
 
-async fn pubkey(cfg: Option<Config>, url_flag: Option<String>, kid: String) -> Res<()> {
+async fn pubkey(cfg: Option<Config>, url_flag: Option<String>, kid: String, kid2: Option<String>) -> Res<()> {
     let hem = Hem::new(&url(url_flag, cfg.as_ref())?, HemOptions::default())?;
-    let tok = cli_token(&hem, cfg.as_ref(), key_scopes(&[&kid]), "read a public key").await?;
-    println!("{}", load_key(&hem, &tok, &kid).await?.openssh());
+    let kids: Vec<&str> = std::iter::once(kid.as_str()).chain(kid2.as_deref()).collect();
+    let tok = cli_token(&hem, cfg.as_ref(), key_scopes(&kids), "read a public key").await?;
+    let key = match &kid2 {
+        Some(k2) => crate::load_composite(&hem, &tok, &kid, k2).await?,
+        None => load_key(&hem, &tok, &kid).await?,
+    };
+    println!("{}", key.openssh());
     Ok(())
 }
 
 #[cfg(windows)] // only install() still needs the keys up front; run takes the window's choice
 fn agent_keys(cfg: &Config) -> Res<Vec<crate::AgentKey>> {
     let keys = cfg.keys.iter().map(|k| k.agent_key()).collect::<Result<Vec<_>, _>>()?;
-    if keys.is_empty() || keys.len() > 8 {
+    if keys.is_empty() || keys.iter().flat_map(crate::AgentKey::kids).count() > 8 {
         return Err("the configuration needs 1..8 [[key]] entries (one token holds up to 8 scopes)".into());
     }
     Ok(keys)
@@ -351,8 +360,8 @@ fn served(cfg: &Config, chosen: Option<&Path>) -> Res<Served> {
     };
     let m = config::merge(cfg, &picked);
     let keys = m.keys.iter().map(|k| k.agent_key()).collect::<Result<Vec<_>, _>>()?;
-    if keys.len() > 8 {
-        return Err("at most 8 keys (one token holds up to 8 scopes)".into());
+    if keys.iter().flat_map(crate::AgentKey::kids).count() > 8 {
+        return Err("at most 8 HEM keys, a composite key counting two (one token holds up to 8 scopes)".into());
     }
     let hem = match &m.url {
         Some(u) => Some(Arc::new(Hem::new(&https_only(u.clone())?, HemOptions::default())?)), // DEV-532: https only
@@ -427,7 +436,7 @@ async fn run(
         log::info!("no keys yet: the window's Choose keys ({})", chosen.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
     }
     for k in &keys {
-        log::info!("key {}: {}", k.kid, k.openssh());
+        log::info!("key {}: {}", k.name(), k.openssh());
     }
     match auth {
         Auth::Password { ttl } | Auth::Remote { password: Some(ttl), .. } if login => {

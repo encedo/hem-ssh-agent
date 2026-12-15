@@ -61,6 +61,7 @@ fn pageant_window_answers_as_putty_expects() {
     let hem = Arc::new(Hem::new("https://127.0.0.1:9", HemOptions::default()).unwrap());
     let key = AgentKey {
         kid: "00112233445566778899aabbccddeeff".into(),
+        kid2: None,
         public: KeyData::Ed25519(Ed25519PublicKey([7; 32])),
         comment: "pageant test".into(),
     };

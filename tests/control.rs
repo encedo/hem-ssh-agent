@@ -19,6 +19,7 @@ fn agent() -> HemAgent {
     let hem = Arc::new(Hem::new("https://127.0.0.1:9", HemOptions::default()).unwrap());
     let key = AgentKey {
         kid: KID.into(),
+        kid2: None,
         public: KeyData::Ed25519(Ed25519PublicKey([7; 32])),
         comment: "control test".into(),
     };
@@ -156,6 +157,7 @@ async fn reload_serves_the_new_choice() {
             let hem = Arc::new(Hem::new("https://127.0.0.1:9", HemOptions::default()).unwrap());
             let key = AgentKey {
                 kid: KID.into(),
+                kid2: None,
                 public: KeyData::Ed25519(Ed25519PublicKey([7; 32])),
                 comment: "chosen".into(),
             };
