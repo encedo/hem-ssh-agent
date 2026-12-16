@@ -1669,11 +1669,23 @@ func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
 		items = append(items, [2]fyne.CanvasObject{layout.NewSpacer(), gap(theme.Padding() * 3)}, field("Password", u.pass, ""))
 		u.askPhones(u.ksAddr)
 		if u.ks.phone && u.phonesAddr == u.ksAddr && u.phones == pairYes {
-			phone := primary("Approve by phone", func() { u.createKey(nil) }) // green as Create key (owner)
+			// Two ways to approve, named alike (owner, 2026-12-16); the
+			// password one never falls back to the phone.
+			byPass := primary("Approve by password", func() {
+				if u.pass.Text == "" {
+					u.say(humanError(errNoPassword))
+					return
+				}
+				u.onCreateKey()
+			})
+			phone := primary("Approve by phone", func() { u.createKey(nil) })
 			if u.busy {
+				byPass.Disable()
 				phone.Disable()
 			}
-			bs = append(bs, phone)
+			bs = append(bs, byPass, phone)
+			body := vbox(heading("New SSH key"), form(items...))
+			return frame(body, u.buttons(nil, bs...))
 		}
 	}
 	body := vbox(heading("New SSH key"), form(items...))
