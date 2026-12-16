@@ -848,7 +848,7 @@ func (u *ui) askPhones(url string) {
 				return // another HEM since
 			}
 			u.phones = p
-			if u.page == pageSettings {
+			if u.page == pageSettings || u.page == pageNewKey {
 				u.renderWindow()
 			}
 		})
@@ -1663,7 +1663,8 @@ func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
 	needPass := u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s)
 	if needPass {
 		items = append(items, [2]fyne.CanvasObject{layout.NewSpacer(), gap(theme.Padding() * 3)}, field("Password", u.pass, ""))
-		if u.ks.phone {
+		u.askPhones(u.ksAddr)
+		if u.ks.phone && u.phonesAddr == u.ksAddr && u.phones == pairYes { // only with a paired phone
 			phone := widget.NewButton("Approve by phone", func() { u.createKey(nil) })
 			if u.busy {
 				phone.Disable()

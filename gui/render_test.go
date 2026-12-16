@@ -87,6 +87,7 @@ func TestRenderPages(t *testing.T) {
 	u.keyName.SetText("laptop PQ")
 	u.keyAddr.SetText("git@example.com")
 	u.keyType.SetSelected(pqcName)
+	u.phones, u.phonesAddr = pairYes, u.ksAddr
 	u.page = pageNewKey
 	u.renderWindow()
 	shot("new-key")
