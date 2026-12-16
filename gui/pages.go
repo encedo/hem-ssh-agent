@@ -83,7 +83,7 @@ type winState struct {
 	addr       *widget.Entry
 	keyName    *widget.Entry
 	keyAddr    *widget.Entry
-	keyPQC     *widget.Check
+	keyType    *widget.Select // the OpenSSH key type of a new key
 	// message: the outcome of the last action on this page; cleared when the
 	// page changes.
 	message string
@@ -149,7 +149,8 @@ func (u *ui) build() {
 	u.keyAddr = widget.NewEntry()
 	u.keyAddr.SetPlaceHolder("optional, e.g. git@example.com:22")
 	u.keyAddr.OnSubmitted = func(string) { u.submit() }
-	u.keyPQC = widget.NewCheck("Post-quantum (ML-DSA-44 + Ed25519)", nil)
+	u.keyType = widget.NewSelect([]string{"ssh-ed25519", pqcName}, nil)
+	u.keyType.SetSelected("ssh-ed25519")
 	u.ticked = map[string]bool{}
 	u.win.SetFixedSize(true) // a small dialog: no maximise, no resize
 	u.win.Resize(fyne.NewSize(winW, winH))
@@ -1155,7 +1156,7 @@ func (u *ui) keysPage() fyne.CanvasObject {
 	add := widget.NewButtonWithIcon("New SSH key...", theme.ContentAddIcon(), func() {
 		u.keyName.SetText("")
 		u.keyAddr.SetText("")
-		u.keyPQC.SetChecked(false)
+		u.keyType.SetSelected("ssh-ed25519")
 		u.page, u.message = pageNewKey, ""
 		u.renderWindow()
 		u.focus()
@@ -1651,16 +1652,18 @@ func keysError(err error) string {
 // --- New SSH key ---
 
 func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
+	// Label, type (OpenSSH's names), options (owner, 2026-12-16).
 	items := [][2]fyne.CanvasObject{
-		field("Name", u.keyName, "Shown in the list and in ssh-add -l"),
-		field("Address", u.keyAddr, "[login@]host[:port], optional. Anyone who reaches the HEM can read it - no login needed."),
+		field("Label", u.keyName, "Shown in the list and in ssh-add -l"),
+		field("Type", u.keyType, ""),
+		{bold("Options"), layout.NewSpacer()},
+		field("Address", u.keyAddr, "[login@]host[:port]. Readable without a login."),
 	}
 	needPass := u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s)
 	if needPass {
 		items = append(items, field("Password", u.pass, ""))
 	}
-	info := container.NewBorder(nil, nil, widget.NewIcon(theme.InfoIcon()), nil, muted("Made inside the HEM - it never leaves it. Ticked for use at once. Post-quantum: two HEM keys, for servers with OpenSSH 10.4 or newer."))
-	body := vbox(heading("New SSH key"), form(items...), u.keyPQC, info)
+	body := vbox(heading("New SSH key"), form(items...))
 	var lead fyne.CanvasObject
 	if needPass && u.ks.phone {
 		lead = link("Approve on phone instead", func() { u.createKey(nil) })
@@ -1691,9 +1694,9 @@ func (u *ui) onCreateKey() {
 // createKey makes an Ed25519 key in the HEM (a keymgmt:gen token), its
 // description the SSH prefix the search looks for, then reads its public key.
 func (u *ui) createKey(pass []byte) {
-	name, addr, pqc := strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text), u.keyPQC.Checked
+	name, addr, pqc := strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text), u.keyType.Selected == pqcName
 	if name == "" {
-		u.say("Give the key a name.")
+		u.say("Give the key a label.")
 		return
 	}
 	if err := checkNewKey(name, addr, pqc); err != nil {

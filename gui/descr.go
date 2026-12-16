@@ -124,7 +124,7 @@ func validAddr(a string) error {
 // of a new key, and whether its description fits.
 func checkNewKey(label, addr string, pqc bool) error {
 	if !validLabel(label) || strings.ContainsRune(label, ',') {
-		return fmt.Errorf("the name: up to %d characters, plain letters, digits and punctuation (no accents, no comma)", maxLabel)
+		return fmt.Errorf("the label: up to %d characters, plain letters, digits and punctuation (no accents, no comma)", maxLabel)
 	}
 	if addr != "" {
 		if err := validAddr(addr); err != nil {
@@ -136,7 +136,7 @@ func checkNewKey(label, addr string, pqc bool) error {
 		d = pqcDescr(strings.Repeat("0", kidHex), label, addr)
 	}
 	if len(d) > maxDescr {
-		return fmt.Errorf("the name and the address together: %d characters too long", len(d)-maxDescr)
+		return fmt.Errorf("the label and the address together: %d characters too long", len(d)-maxDescr)
 	}
 	return nil
 }
