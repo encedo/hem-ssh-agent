@@ -17,9 +17,10 @@ import (
 	"fmt"
 	"fyne.io/fyne/v2/canvas"
 	"image/color"
-	"io"
 	"log"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -27,7 +28,6 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -1293,7 +1293,7 @@ func (u *ui) copyMenu(k hemKey, with func(func(hemKey))) *widget.Button {
 		}
 		items = append(items,
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("Save as .pub file...", func() { with(u.savePub) }))
+			fyne.NewMenuItem("Save to ~/.ssh", func() { with(u.savePub) }))
 		m := fyne.NewMenu("", items...)
 		widget.ShowPopUpMenuAtRelativePosition(m, u.win.Canvas(), fyne.NewPos(0, b.Size().Height), b)
 	})
@@ -1472,34 +1472,66 @@ func fingerprint(k hemKey) (string, error) {
 	return ssh.FingerprintSHA256(pub), nil
 }
 
+// savePub writes the key to ~/.ssh/<label>.pub (owner, 2026-12-16: no
+// dialog - the place is known, and Copy takes it anywhere else), under the
+// name this OpenSSH knows. An existing file is not overwritten: the same
+// key there is said, another key gets -2, -3, ...
 func (u *ui) savePub(k hemKey) {
 	line, err := opensshLineAs(k, localOldName()) // for ssh-keygen and git here
 	if err != nil {
 		u.say("No public key: " + err.Error())
 		return
 	}
-	d := dialog.NewFileSave(func(w fyne.URIWriteCloser, err error) {
-		if err != nil || w == nil {
-			return
-		}
-		defer w.Close()
-		u.writePub(w, line, w.URI().Name())
-	}, u.win)
-	d.SetFileName(fileName(k.Label) + ".pub")
-	// Shown first: Fyne's FileDialog.Resize before Show reads its dialog,
-	// still nil, and the window dies (fyne 2.8.0 dialog/file.go).
-	d.Show()
-	d.Resize(fyne.NewSize(winW-20, winH-20))
-}
-
-// writePub: what Save as .pub writes - the key line, as ssh-keygen reads
-// a .pub file.
-func (u *ui) writePub(w io.Writer, line, name string) {
-	if _, err := w.Write([]byte(line + "\n")); err != nil {
-		u.say("Not saved: " + err.Error())
+	home, err := os.UserHomeDir()
+	if err != nil {
+		u.say("Not saved: no home directory.")
 		return
 	}
-	u.say("Saved as " + name + ".")
+	path, err := savePubIn(filepath.Join(home, ".ssh"), fileName(k.Label), line)
+	switch {
+	case errors.Is(err, os.ErrExist):
+		u.say("Already saved as ~/.ssh/" + filepath.Base(path) + ".")
+	case err != nil:
+		u.say("Not saved: " + err.Error())
+	default:
+		u.say("Saved as ~/.ssh/" + filepath.Base(path) + ".")
+	}
+}
+
+// savePubIn writes line to dir/<base>.pub, or <base>-2.pub ... when that
+// holds another key; os.ErrExist with the path when the key is there.
+func savePubIn(dir, base, line string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	blob := strings.Fields(line)[1]
+	for n := 1; n < 100; n++ {
+		name := base + ".pub"
+		if n > 1 {
+			name = fmt.Sprintf("%s-%d.pub", base, n)
+		}
+		path := filepath.Join(dir, name)
+		old, err := os.ReadFile(path)
+		if err == nil {
+			if f := strings.Fields(string(old)); len(f) > 1 && f[1] == blob {
+				return path, os.ErrExist
+			}
+			continue // another key
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return "", err
+		}
+		if _, err := f.WriteString(line + "\n"); err != nil {
+			f.Close()
+			return "", err
+		}
+		return path, f.Close()
+	}
+	return "", errors.New("too many files with that name in ~/.ssh")
 }
 
 func fileName(label string) string {

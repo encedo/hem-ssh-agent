@@ -1,20 +1,34 @@
 package main
 
 import (
-	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
-
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
 )
 
-// Save as .pub opens its dialog without taking the window down (it did:
-// a resize before the dialog was shown).
-func TestSavePubDialog(t *testing.T) {
-	a := test.NewApp()
-	u := &ui{app: a}
-	u.build()
-	u.win.Resize(fyne.NewSize(winW, winH))
-	k := hemKey{KID: tKid, Label: "laptop PQ", PubKey: bytes.Repeat([]byte{7}, mldsa44PK), KID2: tKid2, PubKey2: bytes.Repeat([]byte{9}, 32)}
-	u.savePub(k)
+// Save to ~/.ssh: a new file, the same key again (not written twice),
+// another key under the same label (-2), nothing overwritten.
+func TestSavePubIn(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), ".ssh")
+	a, b := "ssh-ed25519 AAAAone laptop", "ssh-ed25519 AAAAtwo laptop"
+	p, err := savePubIn(dir, "laptop", a)
+	if err != nil || filepath.Base(p) != "laptop.pub" {
+		t.Fatalf("%s %v", p, err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != a+"\n" {
+		t.Errorf("%q", got)
+	}
+	if p, err := savePubIn(dir, "laptop", a); !errors.Is(err, os.ErrExist) || filepath.Base(p) != "laptop.pub" {
+		t.Errorf("same key: %s %v", p, err)
+	}
+	if p, err := savePubIn(dir, "laptop", b); err != nil || filepath.Base(p) != "laptop-2.pub" {
+		t.Errorf("another key: %s %v", p, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "laptop.pub")); string(got) != a+"\n" {
+		t.Error("overwritten")
+	}
+	if st, _ := os.Stat(dir); st.Mode().Perm() != 0o700 {
+		t.Errorf("~/.ssh made %v", st.Mode().Perm())
+	}
 }

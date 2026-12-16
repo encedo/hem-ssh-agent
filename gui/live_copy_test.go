@@ -130,15 +130,11 @@ func TestLiveCopyActions(t *testing.T) {
 			if cmd := sshCommand(k.Addr); cmd != "" {
 				t.Logf("ssh command: %s", cmd)
 			}
-			// Save as .pub: the dialog opens; the file it writes.
-			u.savePub(k)
-			p := filepath.Join(dir, fileName(k.Label)+".pub")
-			fh, err := os.Create(p)
+			// Save to ~/.ssh (here a directory of the test's): the file.
+			p, err := savePubIn(dir, fileName(k.Label), local)
 			if err != nil {
 				t.Fatal(err)
 			}
-			u.writePub(fh, local, filepath.Base(p))
-			fh.Close()
 			if b, _ := os.ReadFile(p); string(b) != local+"\n" {
 				t.Errorf(".pub file %.60q", b)
 			}
