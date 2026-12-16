@@ -582,13 +582,12 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 	case u.canLock(s, seen):
 		bs = append(bs, primary("Lock", u.onLock))
 	case seen && canUnlock(s) && passwordAllowed(s):
+		// The Unlock page offers the password and the phone alike.
 		bs = append(bs, primary("Unlock...", func() { u.go2(pageUnlock) }))
+	case seen && canUnlockPhone(s):
+		bs = append(bs, primary("Approve by phone", u.onUnlockPhone)) // the phone only
 	}
-	var lead fyne.CanvasObject
-	if seen && canUnlockPhone(s) {
-		lead = link("Approve on phone", u.onUnlockPhone)
-	}
-	return frame(container.NewVScroll(body), u.buttons(lead, bs...))
+	return frame(container.NewVScroll(body), u.buttons(nil, bs...))
 }
 
 // --- Unlock ---
