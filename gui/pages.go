@@ -1437,7 +1437,7 @@ func (u *ui) copyPublicOld(k hemKey) {
 // copySigner: a git allowed_signers line - the principal (git's user.email,
 // "*" when none is set) and the key, without its comment.
 func (u *ui) copySigner(k hemKey) {
-	pub, err := k.sshKey(false)
+	pub, err := k.sshKey(localOldName()) // git here checks it
 	if err != nil {
 		u.say("No public key: " + err.Error())
 		return
@@ -1462,8 +1462,10 @@ func (u *ui) copyFingerprint(k hemKey) {
 	u.say("Fingerprint copied: " + fp)
 }
 
+// fingerprint: as ssh-add -l and ssh-keygen -l show it here - the name
+// is in the hash, so a post-quantum key's is the one of this OpenSSH's name.
 func fingerprint(k hemKey) (string, error) {
-	pub, err := k.sshKey(false)
+	pub, err := k.sshKey(localOldName())
 	if err != nil {
 		return "", err
 	}
@@ -1471,7 +1473,7 @@ func fingerprint(k hemKey) (string, error) {
 }
 
 func (u *ui) savePub(k hemKey) {
-	line, err := opensshLine(k)
+	line, err := opensshLineAs(k, localOldName()) // for ssh-keygen and git here
 	if err != nil {
 		u.say("No public key: " + err.Error())
 		return

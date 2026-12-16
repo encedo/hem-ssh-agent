@@ -16,9 +16,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -211,4 +213,30 @@ func upperFirst(s string) string {
 		return s
 	}
 	return string(s[0]-'a'+'A') + s[1:]
+}
+
+// localOldName: the OpenSSH on this computer (ssh -V) is older than 10.6, so
+// it knows a post-quantum key under pqcNameOld only. The lines used here -
+// git's allowed_signers, a .pub file, the fingerprint - take that name; the
+// public key copied for servers offers both. No ssh, or no version read: the
+// 10.6 name.
+var localOldName = sync.OnceValue(func() bool {
+	out, err := exec.Command("ssh", "-V").CombinedOutput()
+	if err != nil {
+		return false
+	}
+	major, minor, ok := opensshVersion(string(out))
+	return ok && (major < 10 || major == 10 && minor < 6)
+})
+
+// opensshVersion: from ssh -V, "OpenSSH_10.5p1, LibreSSL 3.3.6" (Windows:
+// "OpenSSH_for_Windows_9.5p1, ...").
+func opensshVersion(v string) (major, minor int, ok bool) {
+	m := regexp.MustCompile(`OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)`).FindStringSubmatch(v)
+	if m == nil {
+		return 0, 0, false
+	}
+	major, _ = strconv.Atoi(m[1])
+	minor, _ = strconv.Atoi(m[2])
+	return major, minor, true
 }

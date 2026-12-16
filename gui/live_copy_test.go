@@ -86,18 +86,20 @@ func TestLiveCopyActions(t *testing.T) {
 			if !strings.HasPrefix(pub, kind+" ") || !strings.HasSuffix(pub, " "+oneLine(k.Label)) {
 				t.Errorf("public key line %.60q", pub)
 			}
-			fp := clip(u.copyFingerprint, k)
-			got, err := keygen(t, write("pub", pub+"\n"))
-			switch {
-			case err == nil && got != fp:
-				t.Errorf("fingerprint: copied %s, ssh-keygen %s", fp, got)
-			case err == nil:
-				t.Logf("public key and fingerprint: ssh-keygen agrees (%s)", fp)
-			case k.pqc():
-				t.Logf("public key under the 10.6 name: this ssh-keygen does not know it (%s)", strings.TrimSpace(string(err.(*exec.ExitError).Stderr)))
-			default:
+			if _, err := keygen(t, write("pub", pub+"\n")); err != nil && !(k.pqc() && localOldName()) {
 				t.Errorf("ssh-keygen refused the public key: %s", err.(*exec.ExitError).Stderr)
 			}
+			// The lines used here take this OpenSSH's name: ssh-keygen reads
+			// them, and the fingerprint is the one it shows.
+			local, _ := opensshLineAs(k, localOldName())
+			got, err := keygen(t, write("local.pub", local+"\n"))
+			if err != nil {
+				t.Fatalf("ssh-keygen refused the key under this OpenSSH's name: %s", err.(*exec.ExitError).Stderr)
+			}
+			if fp := clip(u.copyFingerprint, k); fp != got {
+				t.Errorf("fingerprint: copied %s, ssh-keygen %s", fp, got)
+			}
+			t.Logf("fingerprint agrees with ssh-keygen: %s", got)
 			// Copy for OpenSSH 10.4 / 10.5.
 			if k.pqc() {
 				old := clip(u.copyPublicOld, k)
@@ -119,9 +121,9 @@ func TestLiveCopyActions(t *testing.T) {
 			// Copy as git signer: "<principal> <key>" - ssh-keygen reads the key.
 			signer := clip(u.copySigner, k)
 			f := strings.Fields(signer)
-			if len(f) != 3 || f[1] != kind {
+			if want, _ := k.sshKey(localOldName()); len(f) != 3 || f[1] != want.Type() {
 				t.Errorf("signer line %.60q", signer)
-			} else if _, err := keygen(t, write("signer.pub", f[1]+" "+f[2]+"\n")); err != nil && !k.pqc() {
+			} else if _, err := keygen(t, write("signer.pub", f[1]+" "+f[2]+"\n")); err != nil {
 				t.Errorf("ssh-keygen refused the signer key: %s", err.(*exec.ExitError).Stderr)
 			}
 			// Copy ssh command (a key with an address).
@@ -135,12 +137,12 @@ func TestLiveCopyActions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			u.writePub(fh, pub, filepath.Base(p))
+			u.writePub(fh, local, filepath.Base(p))
 			fh.Close()
-			if b, _ := os.ReadFile(p); string(b) != pub+"\n" {
+			if b, _ := os.ReadFile(p); string(b) != local+"\n" {
 				t.Errorf(".pub file %.60q", b)
 			}
-			if _, err := keygen(t, p); err != nil && !k.pqc() {
+			if _, err := keygen(t, p); err != nil {
 				t.Errorf("ssh-keygen refused the .pub file: %s", err.(*exec.ExitError).Stderr)
 			}
 		})

@@ -86,6 +86,21 @@ func TestCheckNewKey(t *testing.T) {
 	}
 }
 
+func TestOpenSSHVersion(t *testing.T) {
+	for in, want := range map[string][2]int{
+		"OpenSSH_10.5p1, LibreSSL 3.3.6":         {10, 5},
+		"OpenSSH_10.6p1 Ubuntu-1, OpenSSL 3.5.0": {10, 6},
+		"OpenSSH_for_Windows_9.5p1, LibreSSL":    {9, 5},
+	} {
+		if a, b, ok := opensshVersion(in); !ok || a != want[0] || b != want[1] {
+			t.Errorf("%q: %d.%d %v", in, a, b, ok)
+		}
+	}
+	if _, _, ok := opensshVersion("ssh: not found"); ok {
+		t.Error("no version read from nothing")
+	}
+}
+
 func TestSSHCommand(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                   "",
