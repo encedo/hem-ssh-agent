@@ -14,6 +14,7 @@ name: Build
 # artifacts for the run:
 #
 #   hem-ssh-agent-gui: hem-ssh-agent-<version>-<os>-<arch>.zip|.tar.gz      agent + window + installer
+#                      hem-ssh-agent_<debver>_<arch>.deb                    the same, packaged (Linux)
 #   hem-ssh-agent-cli: hem-ssh-agent-cli-<version>-<os>-<arch>.zip|.tar.gz  the command line alone
 #
 # Not run on its own: ci.yml calls it on every push.
@@ -177,6 +178,7 @@ jobs:
           path: |
             target/dist/*.zip
             target/dist/*.tar.gz
+            target/dist/*.deb
             !target/dist/hem-ssh-agent-cli-*
           if-no-files-found: error
           retention-days: 1

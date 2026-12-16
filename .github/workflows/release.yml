@@ -237,14 +237,14 @@ jobs:
           name: hem-ssh-agent-windows-signed
           path: signed
 
-      # Linux and macOS go out as built (macOS signing comes later, see
+      # Linux (.tar.gz and .deb) and macOS go out as built (macOS signing comes later, see
       # docs/RELEASING.md); Windows signed, or marked -unsigned when the
       # Azure variables are not set yet.
       - name: Attach
         run: |
           set -euo pipefail
           mkdir out
-          for f in in/*-linux-*.tar.gz in/*-macos-*.zip in/*-macos-*.tar.gz; do
+          for f in in/*-linux-*.tar.gz in/*.deb in/*-macos-*.zip in/*-macos-*.tar.gz; do
             [ -f "$f" ] && cp "$f" out/
           done
           for f in in/*-windows-*.zip; do
@@ -258,7 +258,7 @@ jobs:
           done
           ls -l out
           n=$(ls out | wc -l)
-          [ "$n" -eq 12 ] || { echo "expected 12 files in the release, got $n" >&2; exit 1; }
+          [ "$n" -eq 14 ] || { echo "expected 14 files in the release, got $n" >&2; exit 1; }
           ( cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS )
           gh release upload "$GITHUB_REF_NAME" out/* --clobber --repo "$GITHUB_REPOSITORY"
           echo "attached to the draft for $GITHUB_REF_NAME - publish it by hand"

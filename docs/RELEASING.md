@@ -24,11 +24,12 @@ to a **draft** GitHub Release. Publishing the draft is done by hand.
 
 ## What the release carries
 
-Twelve files and `SHA256SUMS`:
+Fourteen files and `SHA256SUMS`:
 
 | File | Platforms |
 |---|---|
 | `hem-ssh-agent-<version>-<os>-<arch>.zip` / `.tar.gz` | agent + window + installer |
+| `hem-ssh-agent_<version>_<arch>.deb` | the same for Debian / Ubuntu (`sudo apt install ./hem-ssh-agent_*.deb`) |
 | `hem-ssh-agent-cli-<version>-<os>-<arch>.zip` / `.tar.gz` | the command line alone |
 
 for Linux, macOS and Windows, each on amd64 and arm64. Linux bundles are
