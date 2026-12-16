@@ -9,6 +9,12 @@ backup. `ssh`, `git` and PuTTY use them exactly as they use any other agent.
 Each signature is made inside the device, after your phone or your HEM password
 says yes.
 
+<p align="center">
+  <img src="docs/screenshots/status.png" width="32%" alt="Ready: an Ed25519 key and a post-quantum key served">
+  <img src="docs/screenshots/new-key.png" width="32%" alt="A new ssh-mldsa44-ed25519 key, made inside the HEM">
+  <img src="docs/screenshots/phone.png" width="32%" alt="ssh waits while the phone is asked">
+</p>
+
 - **Hardware-held keys.** Keys are generated in the HEM and are
   non-exportable. Malware on your laptop can't copy them, and a stolen disk
   holds no keys.
