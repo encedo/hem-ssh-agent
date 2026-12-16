@@ -40,6 +40,30 @@ pub fn default_address() -> io::Result<String> {
 
 /// Where the control channel listens unless told otherwise: same access
 /// rules as the agent's own address.
+/// This computer's name from the system (unix: gethostname, up to the first
+/// dot - `Macmini.localdomain` is `Macmini`); `None` on Windows, where
+/// `COMPUTERNAME` is always set.
+pub fn host_name() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let mut buf = [0u8; 256];
+        // SAFETY: the buffer is valid for its whole length; the name is cut
+        // at its first NUL (or the buffer's end).
+        let r = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+        if r != 0 {
+            return None;
+        }
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let name = String::from_utf8_lossy(&buf[..end]);
+        let name = name.split('.').next().unwrap_or_default();
+        (!name.is_empty()).then(|| name.to_owned())
+    }
+    #[cfg(windows)]
+    {
+        None
+    }
+}
+
 pub fn default_control_address() -> io::Result<String> {
     #[cfg(windows)]
     {
@@ -319,5 +343,14 @@ mod pipe {
         fn new_session(&mut self, _socket: &NamedPipeServer) -> impl Session {
             self.clone()
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn host_name_is_the_short_name() {
+        let n = super::host_name().expect("a unix host has a name");
+        assert!(!n.is_empty() && !n.contains('.'), "{n}");
     }
 }

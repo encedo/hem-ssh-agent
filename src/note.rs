@@ -41,9 +41,14 @@ pub fn unlock_note(computer: Option<&str>) -> String {
     truncate(s, NOTE_MAX)
 }
 
-/// The name of this computer, if the environment says it.
+/// The name of this computer: the environment's, else the system's (an
+/// agent started by the macOS app has no HOSTNAME).
 pub fn computer_name() -> Option<String> {
-    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok().filter(|s| !s.is_empty())
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(crate::listen::host_name)
 }
 
 /// An SSH `string`: u32 big-endian length, then the bytes. Returns (value, rest).

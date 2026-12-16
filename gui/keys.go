@@ -402,7 +402,7 @@ func (k *keySession) remove(ctx context.Context, key hemKey) error {
 func phoneNote(what string) string {
 	n := "SSH Agent · " + oneLine(what)
 	if h, err := os.Hostname(); err == nil && h != "" {
-		n += " · " + strings.TrimSuffix(h, ".local")
+		n += " · " + strings.Split(h, ".")[0] // Macmini.localdomain: Macmini
 	}
 	for len(n) > 128 {
 		_, size := utf8.DecodeLastRuneInString(n)
