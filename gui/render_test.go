@@ -110,6 +110,22 @@ func TestRenderPages(t *testing.T) {
 	u.page = pageCreated
 	u.renderWindow()
 	shot("created-pqc")
+	u.ks, u.ksAddr = newKeySession(u.last.URL, nil, true), u.last.URL
+	u.hemKeys = []hemKey{{KID: "0123456789abcdef0123456789abcdef", Label: "laptop 2026", PubKey: ed}, pq}
+	u.phones, u.phonesAddr = pairYes, u.last.URL
+	u.page = pageKeys
+	u.renderWindow()
+	u.openEditKey(pq)
+	shot("edit-key")
+	u.openDeleteKey(pq)
+	shot("delete-key")
+	u.page = pageKeys
+	u.renderWindow()
+	test.TapCanvas(u.win.Canvas(), fyne.NewPos(winW-60, 150)) // the second row's Key menu
+	shot("key-menu")
+	if o := u.win.Canvas().Overlays().Top(); o != nil {
+		o.Hide()
+	}
 	u.last.State, u.last.Keys = "ready", []KeyInfo{{Kid: pq.KID, Kid2: pq.KID2, Comment: pq.Label, Public: func() string { l, _ := opensshLine(pq); return l }()}}
 	u.go2(pageStatus)
 	shot("status-pqc")

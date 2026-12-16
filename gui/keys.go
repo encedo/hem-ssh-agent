@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -354,6 +355,44 @@ func (k *keySession) create(ctx context.Context, label, addr string, pqc bool) (
 		return key, fmt.Errorf("%w: %v", errNoLinkBack, err)
 	}
 	return key, nil
+}
+
+// update sets a key's label and address (its description, descr.go), with
+// a keymgmt:upd token; a pair's half takes the new label too (as Encedo
+// Manager lists it - not needed for signing, so only logged when refused).
+func (k *keySession) update(ctx context.Context, key hemKey, label, addr string) error {
+	tok, err := k.token(ctx, []string{"keymgmt:upd"})
+	if err != nil {
+		return err
+	}
+	descr := classicDescr(label, addr)
+	if key.pqc() {
+		descr = pqcDescr(key.KID2, label, addr)
+	}
+	if err := k.c.UpdateKey(ctx, tok, key.KID, label, descr); err != nil {
+		return err
+	}
+	if key.pqc() && label != key.Label {
+		if err := k.c.UpdateKey(ctx, tok, key.KID2, halfLabel(label), nil); err != nil {
+			log.Printf("hem-ssh-agent-gui: the label of %s's half: %v", key.KID, err)
+		}
+	}
+	return nil
+}
+
+// remove deletes a key from the HEM, a pair's ML-DSA-44 key first (a half
+// left alone is no SSH key), with a keymgmt:del token.
+func (k *keySession) remove(ctx context.Context, key hemKey) error {
+	tok, err := k.token(ctx, []string{"keymgmt:del"})
+	if err != nil {
+		return err
+	}
+	for _, kid := range key.kids() {
+		if err := k.c.DeleteKey(ctx, tok, kid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // errNoLinkBack: the pair is made and works; its half does not name it.

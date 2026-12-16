@@ -56,6 +56,8 @@ const (
 	pageSetup
 	pageSettings
 	pageTestPhone
+	pageEditKey
+	pageDeleteKey
 )
 
 // winState: what the window shows and what is typed into it (UI goroutine).
@@ -97,6 +99,8 @@ type winState struct {
 	hemKeys []hemKey
 	ticked  map[string]bool
 	created *hemKey
+	// target: the key Edit or Delete works on.
+	target *hemKey
 	// setup: the keys flow runs as the first-run setup (steps shown).
 	setup bool
 	// afterSignIn runs once the Sign in page has the password (nil: the phone).
@@ -186,7 +190,7 @@ func (u *ui) open(p page) {
 
 // go2 switches the page and draws it.
 func (u *ui) go2(p page) {
-	if p != pageSignIn && p != pageKeys && p != pageNewKey && p != pageCreated {
+	if p != pageSignIn && p != pageKeys && p != pageNewKey && p != pageCreated && p != pageEditKey && p != pageDeleteKey {
 		u.endKeys()
 	}
 	if p == pageUnlock && p != u.page {
@@ -379,6 +383,10 @@ func (u *ui) renderWindow() {
 		title, c = "Settings", u.settingsPage(s)
 	case pageTestPhone:
 		title, c = "Test the phone", u.testPhonePage(s)
+	case pageEditKey:
+		title, c = "Edit SSH key", u.editKeyPage(s)
+	case pageDeleteKey:
+		title, c = "Delete SSH key", u.deleteKeyPage(s)
 	default:
 		title, c = windowTitle, u.statusPage(s, seen)
 	}
@@ -607,6 +615,11 @@ func (u *ui) unlockPage(s Status) fyne.CanvasObject {
 // (owner, 2026-12-16); without the phone (none paired, or not this mode) one
 // button, named single.
 func (u *ui) approveButtons(cancel func(), single string, byPass, byPhone func()) fyne.CanvasObject {
+	return u.approveButtonsAs(widget.HighImportance, cancel, single, byPass, byPhone)
+}
+
+// approveButtonsAs: approveButtons in another colour (Delete: red).
+func (u *ui) approveButtonsAs(imp widget.Importance, cancel func(), single string, byPass, byPhone func()) fyne.CanvasObject {
 	bs := []fyne.CanvasObject{widget.NewButton("Cancel", cancel)}
 	if byPhone == nil {
 		bs = append(bs, primary(single, byPass))
@@ -619,8 +632,9 @@ func (u *ui) approveButtons(cancel func(), single string, byPass, byPhone func()
 			byPass()
 		}), primary("Approve by phone", byPhone))
 	}
-	if u.busy {
-		for _, b := range bs[1:] {
+	for _, b := range bs[1:] {
+		b.(*widget.Button).Importance = imp
+		if u.busy {
 			b.(*widget.Button).Disable()
 		}
 	}
@@ -1277,7 +1291,11 @@ func (u *ui) copyButton(k hemKey) *widget.Button {
 // key is known.
 func (u *ui) copyMenu(k hemKey, with func(func(hemKey))) *widget.Button {
 	var b *widget.Button
-	b = widget.NewButtonWithIcon("Copy", theme.MenuDropDownIcon(), func() {
+	text := "Copy"
+	if u.page == pageKeys {
+		text = "Key" // the menu holds Edit and Delete too
+	}
+	b = widget.NewButtonWithIcon(text, theme.MenuDropDownIcon(), func() {
 		items := []*fyne.MenuItem{fyne.NewMenuItem("Copy public key", func() { with(u.copyPublic) })}
 		if k.pqc() {
 			items = append(items, fyne.NewMenuItem("Copy public key for OpenSSH 10.4 / 10.5", func() { with(u.copyPublicOld) }))
@@ -1294,6 +1312,11 @@ func (u *ui) copyMenu(k hemKey, with func(func(hemKey))) *widget.Button {
 		items = append(items,
 			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItem("Save to ~/.ssh", func() { with(u.savePub) }))
+		if u.page == pageKeys && u.ks != nil {
+			items = append(items, fyne.NewMenuItemSeparator(),
+				fyne.NewMenuItem("Edit...", func() { with(u.openEditKey) }),
+				fyne.NewMenuItem("Delete...", func() { with(u.openDeleteKey) }))
+		}
 		m := fyne.NewMenu("", items...)
 		widget.ShowPopUpMenuAtRelativePosition(m, u.win.Canvas(), fyne.NewPos(0, b.Size().Height), b)
 	})
