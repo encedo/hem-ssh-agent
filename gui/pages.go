@@ -1653,26 +1653,30 @@ func keysError(err error) string {
 
 func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
 	// Label, type (OpenSSH's names), options (owner, 2026-12-16).
+	// The key, then how it is approved: the password, or the phone under
+	// it (owner, 2026-12-16).
 	items := [][2]fyne.CanvasObject{
 		field("Label", u.keyName, "Shown in the list and in ssh-add -l"),
 		field("Type", u.keyType, ""),
-		{bold("Options"), layout.NewSpacer()},
-		field("Address", u.keyAddr, "[login@]host[:port]. Readable without a login."),
+		field("Address", u.keyAddr, "Optional, [login@]host[:port]. Readable without a login."),
 	}
 	needPass := u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s)
 	if needPass {
-		items = append(items, field("Password", u.pass, ""))
+		items = append(items, [2]fyne.CanvasObject{layout.NewSpacer(), gap(theme.Padding() * 3)}, field("Password", u.pass, ""))
+		if u.ks.phone {
+			phone := widget.NewButton("Approve by phone", func() { u.createKey(nil) })
+			if u.busy {
+				phone.Disable()
+			}
+			items = append(items, [2]fyne.CanvasObject{layout.NewSpacer(), container.NewHBox(phone)})
+		}
 	}
 	body := vbox(heading("New SSH key"), form(items...))
-	var lead fyne.CanvasObject
-	if needPass && u.ks.phone {
-		lead = link("Approve on phone instead", func() { u.createKey(nil) })
-	}
 	b := primary("Create key", u.onCreateKey)
 	if u.busy {
 		b.Disable()
 	}
-	return frame(body, u.buttons(lead, widget.NewButton("Cancel", func() {
+	return frame(body, u.buttons(nil, widget.NewButton("Cancel", func() {
 		u.page, u.message = pageKeys, ""
 		u.renderWindow()
 	}), b))
