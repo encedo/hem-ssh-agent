@@ -24,7 +24,7 @@ to a **draft** GitHub Release. Publishing the draft is done by hand.
 
 ## What the release carries
 
-Fourteen files and `SHA256SUMS`:
+Twelve files and `SHA256SUMS`:
 
 | File | Platforms |
 |---|---|
@@ -32,7 +32,8 @@ Fourteen files and `SHA256SUMS`:
 | `hem-ssh-agent_<version>_<arch>.deb` | the same for Debian / Ubuntu (`sudo apt install ./hem-ssh-agent_*.deb`) |
 | `hem-ssh-agent-cli-<version>-<os>-<arch>.zip` / `.tar.gz` | the command line alone |
 
-for Linux, macOS and Windows, each on amd64 and arm64. Linux bundles are
+for Linux and Windows on amd64 and arm64, and macOS on Apple silicon (arm64).
+Linux bundles are
 `.tar.gz` with `install.sh`; Windows bundles are `.zip` with `install.ps1`;
 macOS bundles are unsigned for now.
 

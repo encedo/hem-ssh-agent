@@ -293,8 +293,8 @@ gui/macos/      build.sh (.app, ad hoc signed), install.sh / uninstall.sh (Launc
 hem-sdk-rust/   submodule: the HEM SDK the agent uses
 hem-sdk-go/     submodule: the HEM SDK the window uses
 .github/workflows/  ci.yml (every push: ASCII check + build.yml with bundles uploaded),
-                build.yml (linux, macos, windows x amd64, arm64 - on runners of
-                that kind, macOS amd64 cross-built on arm64: clippy, tests,
+                build.yml (linux, windows x amd64, arm64, macos arm64 - on
+                runners of that kind: clippy, tests,
                 gui vet/test, gui/<platform>/build.sh), release.yml (a v* tag:
                 a draft release, Windows signed - docs/RELEASING.md)
 ```

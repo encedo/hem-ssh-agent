@@ -26,8 +26,8 @@ says yes.
   for example *SSH Agent · ssh login as chris · laptop · Macmini*, and asks for
   your fingerprint. Or unlock with the HEM password for a while.
 - **Nothing new to learn.** OpenSSH, `git` commit signing, PuTTY / plink /
-  WinSCP (Pageant) work unchanged, on Linux, macOS and Windows (amd64 and
-  arm64).
+  WinSCP (Pageant) work unchanged, on Linux and Windows (amd64 and arm64)
+  and macOS (Apple silicon).
 - **No key material in config files.** The agent's files hold the HEM address,
   key ids and public keys only.
 
@@ -38,8 +38,8 @@ OpenSSH 10.5 and 10.6. Linux packaging is being tested. Design:
 
 ## Install
 
-Releases ([docs/RELEASING.md](docs/RELEASING.md)) carry, for Linux, macOS and
-Windows on amd64 and arm64:
+Releases ([docs/RELEASING.md](docs/RELEASING.md)) carry, for Linux and Windows
+on amd64 and arm64 and for macOS on Apple silicon:
 
 - `hem-ssh-agent-<version>-<os>-<arch>`: the agent, the window and an
   installer (`.tar.gz`, `.zip`);

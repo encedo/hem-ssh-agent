@@ -1,14 +1,14 @@
 name: Build
 
-# Every platform the agent ships to - Linux, macOS, Windows, each on amd64 and
-# arm64 - built the same way: test, then the platform's own
-# gui/<platform>/build.sh, the script a developer runs, so CI builds what a
-# person would. One cell per platform and architecture, on a runner of that
-# kind (the matrix is encedo-wg-hsm's), because the window links a GUI toolkit
-# through cgo and cgo builds for the machine it runs on - except macOS, whose
-# clang carries both: the amd64 bundle is built on the arm64 runner and tested
-# in the arm64 cell. The agent (Rust) is built in the same cell, so both halves
-# carry one stamp (<version>+<commit>) and accept each other.
+# Every platform the agent ships to - Linux and Windows on amd64 and arm64,
+# macOS on Apple silicon (arm64) only (owner, 2026-12-17: no Intel Mac build)
+# - built the same way: test, then the platform's own gui/<platform>/build.sh,
+# the script a developer runs, so CI builds what a person would. One cell per
+# platform and architecture, on a runner of that kind (the matrix is
+# encedo-wg-hsm's), because the window links a GUI toolkit through cgo and cgo
+# builds for the machine it runs on. The agent (Rust) is built in the same
+# cell, so both halves carry one stamp (<version>+<commit>) and accept each
+# other.
 #
 # Each cell builds two bundles; the artifacts job gathers them into two
 # artifacts for the run:
@@ -41,7 +41,6 @@ jobs:
           - { os: linux,   arch: amd64, runner: ubuntu-24.04,     native: true }
           # Free arm64 Linux runners for public repositories.
           - { os: linux,   arch: arm64, runner: ubuntu-24.04-arm, native: true }
-          - { os: macos,   arch: amd64, runner: macos-latest,     native: false, rust-target: x86_64-apple-darwin }
           - { os: macos,   arch: arm64, runner: macos-latest,     native: true }
           - { os: windows, arch: amd64, runner: windows-latest,   native: true }
           - { os: windows, arch: arm64, runner: windows-11-arm,   native: true }
@@ -65,9 +64,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-          targets: ${{ matrix.rust-target }}
 
-      # Per cell: the two macOS cells share a runner kind and a job name.
+      # Per cell.
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
