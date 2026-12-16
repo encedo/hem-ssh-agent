@@ -297,33 +297,12 @@ func (u *ui) renderMenu() {
 	state := fyne.NewMenuItem(u.stateLine(), nil)
 	state.Disabled = true
 	items := []*fyne.MenuItem{state, fyne.NewMenuItemSeparator()}
-	if down != "" && u.agentArgs != nil {
-		items = append(items, fyne.NewMenuItem("Start the agent", u.onStartAgent))
+	// The state, one action that follows it, the window, Quit (owner,
+	// 2026-12-16): the window's pages reach the keys and the settings.
+	if a := u.menuAction(s, seen, down); a != nil {
+		items = append(items, a)
 	}
-	if seen && s.Auth == "remote+password" && s.Pending != nil && !s.Pending.Password {
-		// No phone at hand: stop asking it, unlock with the password instead.
-		items = append(items, fyne.NewMenuItem("Use password...", u.onUsePassword))
-	}
-	// One item that follows the state (owner): Set up while there are no
-	// keys, Lock while there is something to lock, otherwise Unlock.
-	switch {
-	case seen && s.State == "unconfigured" && canChoose(s):
-		items = append(items, fyne.NewMenuItem("Set up...", func() { u.open(pageSetup) }))
-	case u.canLock(s, seen):
-		items = append(items, fyne.NewMenuItem("Lock", u.onLock))
-	case seen && canUnlock(s) && passwordAllowed(s):
-		items = append(items, fyne.NewMenuItem("Unlock...", func() { u.open(pageUnlock) }))
-	}
-	if seen && canUnlockPhone(s) {
-		items = append(items, fyne.NewMenuItem("Approve on phone", u.onUnlockPhone))
-	}
-	items = append(items, fyne.NewMenuItemSeparator())
-	keys := fyne.NewMenuItem("Keys...", u.onKeysMenu)
-	keys.Disabled = !seen || !canChoose(s)
-	items = append(items, keys,
-		fyne.NewMenuItem("Status", func() { u.open(pageStatus) }),
-		fyne.NewMenuItem("Settings...", func() { u.open(pageSettings) }),
-		fyne.NewMenuItem("Show log", u.onLog))
+	items = append(items, fyne.NewMenuItem("Open window", func() { u.open(pageStatus) }))
 	// Fyne adds Quit only to the first tray menu it renders, not to the ones
 	// set later: so here, every time.
 	quit := fyne.NewMenuItem("Quit", u.app.Quit)
@@ -336,10 +315,29 @@ func (u *ui) renderMenu() {
 	u.desk.SetSystemTrayMenu(u.menu)
 }
 
-func (u *ui) onKeysMenu() {
-	s, _, _ := u.snapshot()
-	u.open(pageStatus)
-	u.openKeys(s.URL, false)
+// menuAction: the tray's one action for the state - start the agent when it
+// is down, Set up while there are no keys, Use password while the phone is
+// asked (no phone at hand), Lock while there is something to lock, otherwise
+// Unlock (the password page offers the phone too) or, without a password,
+// Approve on phone. nil when there is nothing to do.
+func (u *ui) menuAction(s Status, seen bool, down string) *fyne.MenuItem {
+	switch {
+	case down != "" && u.agentArgs != nil:
+		return fyne.NewMenuItem("Start the agent", u.onStartAgent)
+	case !seen:
+		return nil
+	case s.State == "unconfigured" && canChoose(s):
+		return fyne.NewMenuItem("Set up...", func() { u.open(pageSetup) })
+	case s.Auth == "remote+password" && s.Pending != nil && !s.Pending.Password:
+		return fyne.NewMenuItem("Use password...", u.onUsePassword)
+	case u.canLock(s, seen):
+		return fyne.NewMenuItem("Lock", u.onLock)
+	case canUnlock(s) && passwordAllowed(s):
+		return fyne.NewMenuItem("Unlock...", func() { u.open(pageUnlock) })
+	case canUnlockPhone(s):
+		return fyne.NewMenuItem("Approve on phone", u.onUnlockPhone)
+	}
+	return nil
 }
 
 // --- drawing ---
