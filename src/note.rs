@@ -30,7 +30,7 @@ pub fn note(data: &[u8], key_label: &str, computer: Option<&str>) -> String {
     truncate(s, NOTE_MAX)
 }
 
-/// The note of "Unlock by phone" (a token asked for before any sign):
+/// The note of "Approve on phone" (a token asked for before any sign):
 /// `SSH Agent · unlock · <computer>`.
 pub fn unlock_note(computer: Option<&str>) -> String {
     let mut s = format!("{FROM} · unlock");

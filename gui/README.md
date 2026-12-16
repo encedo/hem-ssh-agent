@@ -11,46 +11,53 @@ What it does:
 - Starts the agent when it is not running (beside the window:
   `hem-ssh-agentw.exe` on Windows, `hem-ssh-agent` on unix, else from PATH),
   detached; `-no-start` turns that off, `-config` is passed on.
-- Shows the agent's state in the tray menu: locked, ready (until when, and
-  where the token came from: the phone, the password, the password renewed or
-  kept until Lock), waiting for the phone; or that the agent is not running
-  (*Start the agent*). One item follows the state: *Lock* while there is
-  something to lock (a token, a wait for the phone - it cancels it, a kept or
-  remembered secret), otherwise *Unlock...* when that does something; *Show*
-  opens the window at any time. The window keeps one size; what went wrong is
-  said in words (the raw error goes to stderr).
-- Notifies when the phone is asked to approve a token (with the note it
-  shows) and how that ended: approved, refused, no answer.
-- Password mode: *Unlock...* (in the tray) opens the window, whose *Unlock
-  with password* asks for the HEM password, logs in to the HEM
-  itself (check-in first, then a token for every key the agent serves) and
-  hands the agent only the token. By default the session secret is dropped at
-  once; the remember choice (15 minutes, 1 hour, 4 hours, or until Lock; the
-  last choice is kept) keeps it in this window and hands over a fresh token
-  before each expires, until the time is up, Lock, `ssh-add -x` or Quit. When
-  the time is up the last token runs out and the agent asks again (the
-  phone, or the password).
-- `auth = "remote+password"`: the phone first; while it is asked the tray
-  menu offers *Use password...*, which stops asking the phone and opens the
-  Unlock window - the waiting `ssh` / `git` sign takes the token it hands
-  over; closing the window ends that sign unsigned. *Unlock...* also works
-  beforehand, while there is no token.
-- Remote modes: *Unlock by phone* asks the phone for a token now, so the next
-  `ssh` does not wait for it.
-- The HEM's address is always shown; greyed out when `config.toml` names it.
-  When the configuration names no keys, *Choose keys...* searches the HEM
-  for its SSH keys (Ed25519, description starting with `ETSSSH`; without a
-  login when the HEM allows it, otherwise with the password typed or the
-  phone), lets the person pick up to 8, reads their public keys and writes
-  `chosen.toml` beside `config.toml`, then has the agent `reload` and hands it
-  the token that read the public keys, so the agent is unlocked by the same
-  approval. Not set up
-  yet, the tray offers *Choose keys...*. The phone prompts from this window
-  carry no note (hem-sdk-go's remote login takes none yet).
-- *Lock* or *Unlock...*, *Show*, *Show log*, *Quit*. Without a tray (GNOME without an
-  extension) the window stays open and closing it quits; a tray host that
-  registers later (a login autostart racing the desktop) still gets the
-  icon - asked for two minutes.
+- The tray menu: the agent's state (locked, ready until when and where the
+  token came from, waiting for the phone, not running), one action that
+  follows it - *Start the agent*, *Set up...*, *Use password...* (while the
+  phone is asked), *Lock*, *Unlock...*, or *Approve on phone* when no
+  password is allowed - then *Open window* and *Quit*. Everything else is in
+  the window.
+- The window keeps one size; its footer says what went wrong in words, on
+  one line (the raw error goes to stderr):
+  - **Status**: the HEM, the keys the agent serves (each with a Copy menu;
+    a key gone from the HEM is marked, *Remove missing* takes it out), whether
+    ssh uses the agent (the `IdentityAgent` line to copy if not), and
+    Settings, Close, *Keys...*, Lock / Unlock.
+  - **Keys...**: the HEM's SSH keys (Ed25519 and post-quantum
+    `ssh-mldsa44-ed25519` pairs, found by their descriptions, `descr.go`),
+    found without a login when the HEM allows it. Tick up to 8 HEM keys (a pair
+    counts 2) and *Use*. The public keys are read with one token, written to
+    `chosen.toml` beside `config.toml`, the agent reloads it and takes that
+    token, so one approval chooses and unlocks. Each key's menu copies the
+    public key (a pair also under the OpenSSH 10.4 / 10.5 name), the git
+    signer line, the fingerprint and the ssh command of its address, saves
+    `~/.ssh/<label>.pub`, and edits or deletes the key. *New SSH key...* makes
+    one: label, type, optional address.
+  - **Unlock**, **Sign in**, **New SSH key**, **Edit**, **Delete**: the
+    password, then *Approve by password* and *Approve by phone* (the latter
+    only with a phone paired with the HEM).
+  - **Settings**: the HEM's address, how tokens are approved (password,
+    phone, phone or password), the token lifetime, Remember, appearance,
+    start at login (macOS), *Test phone*, *Show log*.
+- While the phone is asked - for the agent (a sign, *Approve on phone*) or for
+  the window (the keys flow) - a modal counts down the time left, with Cancel
+  (and *Use password* where the password is allowed); it closes when the phone
+  answers. Every request carries a note the phone shows ("SSH Agent ·
+  delete key · laptop · Macmini").
+- Notifies when the phone is asked to approve a token and how that ended:
+  approved, refused, no answer.
+- Password login: the window logs in to the HEM itself (check-in first, then
+  a token for every key the agent serves) and hands the agent only the token.
+  By default the session secret is dropped at once; Remember (15 minutes, 1
+  hour, 4 hours, or until Lock; the last choice is kept) keeps it in this
+  window and hands over a fresh token before each expires, until the time is
+  up, Lock, `ssh-add -x` or Quit.
+- `auth = "remote+password"`: the phone first; *Use password...* stops asking
+  the phone and opens the Unlock page - the waiting `ssh` / `git` sign takes
+  the token it hands over; closing the window ends that sign unsigned.
+- Without a tray (GNOME without an extension) the window stays open and
+  closing it quits; a tray host that registers later (a login autostart
+  racing the desktop) still gets the icon - asked for two minutes.
 - Windows without a working OpenGL 2.1 (a virtual machine without 3D
   acceleration or with a broken 3D driver, some remote desktops): Fyne cannot
   open a window, so the window checks before it starts (a hidden window and
@@ -71,8 +78,8 @@ Linux (tested on Ubuntu 24.04 GNOME, Wayland session):
   centres it). The display-scale correction (`scale_linux.go`) is skipped
   there: the compositor scales.
 - With GNOME's *Do Not Disturb* on, the phone-approval notification is not
-  shown as a banner: the request is in the tray menu (*Waiting for a phone*)
-  and in the notification list.
+  shown as a banner: the request is in the tray menu (*Waiting for the
+  phone*), in the window and in the notification list.
 
 ## Build
 
@@ -90,8 +97,10 @@ git submodule update --init          # hem-sdk-go and hem-sdk-rust, in the root
 cd gui
 go build -trimpath -tags migrated_fynedo -ldflags "-H=windowsgui" -o ../target/gui/hem-ssh-agent-gui.exe .   # Windows
 go build -trimpath -tags migrated_fynedo -o ../target/gui/hem-ssh-agent-gui .                                # Linux, macOS
-go test .                                                       # offline
-HEM_CONTROL=<control address> HEM_PASSWORD=... go test -run Live -v .   # against an agent in password mode
+go test -tags migrated_fynedo .                                 # offline
+HEM_CONTROL=<control address> HEM_PASSWORD=... go test -tags migrated_fynedo -run LiveUnlock -v .   # an agent in password mode
+HEM_URL=https://... HEM_PASSWORD=... go test -tags migrated_fynedo -run 'LiveKeys|LiveCopy|LiveEdit' -v .   # a HEM kept for tests
+README_SHOTS=../docs/screenshots go test -tags migrated_fynedo -run TestReadmeShots .   # the README's pictures
 ```
 
 `version` in `ipc.go` must equal the agent's build (`Build::current` in
@@ -102,7 +111,8 @@ bundle scripts stamp both with `<version>+<commit>`.
 ## Packaging
 
 `windows/`, `linux/`, `macos/`: `build.sh` builds both halves stamped
-alike and the bundle in `../target/dist/`; `install` / `uninstall`
+alike and the bundle in `../target/dist/` (Linux also a `.deb` where
+`dpkg-deb` is); `install` / `uninstall`
 scripts per user, autostart at logon included (`--no-autostart` on unix).
 The icons come from encedo-wg-hsm (`icon.svg`, `icon.png`,
 `windows/icon.ico`).

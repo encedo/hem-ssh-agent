@@ -41,7 +41,7 @@ pub enum Op {
     /// The state now, then again on every change, on this connection.
     Watch,
     /// Use this token for signing: the window logged in with the password, or
-    /// the login of Choose keys (keymgmt:use of the keys picked) is handed over.
+    /// the login of the window's Keys... (keymgmt:use of the keys picked) is handed over.
     Token,
     /// Drop the token (and the session secret of `ssh-add -X`).
     Lock,
@@ -52,7 +52,7 @@ pub enum Op {
     /// Read the configuration file and the window's `chosen.toml` again and
     /// serve the HEM and keys they name now (locks first).
     Reload,
-    /// "Unlock by phone" (remote modes): ask the phone for a token now, not
+    /// "Approve on phone" (remote modes): ask the phone for a token now, not
     /// at the first sign.
     #[serde(rename = "unlock_phone")]
     UnlockPhone,
@@ -91,7 +91,7 @@ pub struct Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     /// `op: token` only: how the window got the token - `password` (absent:
-    /// the window's login) or `phone` (Choose keys, approved on the phone).
+    /// the window's login) or `phone` (the window's Keys..., approved on the phone).
     /// What the state reports as its source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -163,7 +163,7 @@ impl Reply {
 /// cannot show a state that was never true.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Status {
-    /// `unconfigured` (no HEM or no keys yet: the window's Choose keys),
+    /// `unconfigured` (no HEM or no keys yet: the window's Keys...),
     /// `locked` (password mode, no token and no session secret), `ready`, or
     /// `waiting` (a token is being approved on the phone).
     pub state: String,
@@ -247,7 +247,7 @@ fn is_zero(n: &i64) -> bool {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Last {
     pub note: String,
-    /// `signed`, `unlocked` (Unlock by phone approved), `denied` (refused on
+    /// `signed`, `unlocked` (Approve on phone approved), `denied` (refused on
     /// the phone), `timeout` (no answer), `locked` (no token, password mode)
     /// or `failed`.
     pub result: String,
@@ -454,7 +454,7 @@ mod tests {
         let q: Request = serde_json::from_str(r#"{"op":"token","build":{"release":"x"},"token":"t"}"#).unwrap();
         assert_eq!(q.op, Op::Token);
         assert!(q.validate().is_ok());
-        // Choose keys hands over the token the phone approved.
+        // The window's Keys... hands over the token the phone approved.
         let phone: Request = serde_json::from_str(r#"{"op":"token","build":{"release":"x"},"token":"t","source":"phone"}"#).unwrap();
         assert!(phone.validate().is_ok());
         assert_eq!(phone.source.as_deref(), Some("phone"));

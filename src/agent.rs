@@ -58,7 +58,8 @@ pub fn key_scopes<S: AsRef<str>>(kids: &[S]) -> Vec<String> {
     kids.iter().map(|k| format!("keymgmt:use:{}", k.as_ref())).collect()
 }
 
-/// Reads a key's public half from the HEM. Only Ed25519 for now.
+/// Reads an Ed25519 key's public half from the HEM (a post-quantum pair:
+/// `load_composite`).
 ///
 /// `token` needs `keymgmt:use:<kid>` (or `keymgmt:get`).
 pub async fn load_key(hem: &Hem, token: &str, kid: &str) -> hem_sdk::Result<AgentKey> {
@@ -226,7 +227,7 @@ impl Served {
     }
 
     fn hem(&self) -> hem_sdk::Result<&Hem> {
-        self.hem.as_deref().ok_or_else(|| HemError::new("not_configured", "no HEM chosen yet (the window: Choose keys)"))
+        self.hem.as_deref().ok_or_else(|| HemError::new("not_configured", "no HEM chosen yet (the window: Keys...)"))
     }
 
     /// The key a request names, and whether it named a composite key by
@@ -448,7 +449,7 @@ impl HemAgent {
         let mut st = self.state.lock().await;
         self.verify_keys(&sv, &mut st, token).await?;
         st.token = Some((token.to_owned(), exp));
-        st.source = source; // the window's password login, or the phone's approval of Choose keys
+        st.source = source; // the window's password login, or the phone's approval of the window's Keys...
         self.publish(&st);
         drop(st);
         self.wake_waits(); // a phone or password wait takes it
@@ -550,7 +551,7 @@ impl HemAgent {
     }
 
     /// The control channel's `unlock_phone` (remote modes, the window's
-    /// "Unlock by phone"): asks the phone for a token now, as the first sign
+    /// "Approve on phone"): asks the phone for a token now, as the first sign
     /// would, so that the signs to come do not wait. Returns at once; the
     /// wait and its end show in the state (`waiting`, then `last`).
     pub async fn unlock_phone(&self) -> hem_sdk::Result<()> {

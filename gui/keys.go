@@ -1,6 +1,6 @@
 package main
 
-// Choose keys: the HEM's SSH keys (Ed25519 and post-quantum ML-DSA-44 +
+// Keys...: the HEM's SSH keys (Ed25519 and post-quantum ML-DSA-44 +
 // Ed25519 pairs, descriptions as descr.go) are listed, the person picks up to
 // 8 HEM keys (a pair takes two),
 // and the choice goes to chosen.toml beside the agent's configuration - the
@@ -90,7 +90,7 @@ var (
 	errPasswordNeeded = errors.New("the HEM wants a login and no password was typed")
 )
 
-// keySession: one Choose keys, from the search to the public keys of the
+// keySession: one visit to Keys..., from the search to the public keys of the
 // keys picked. The password (when typed) is kept only until close.
 type keySession struct {
 	c     *hem.Client
@@ -502,7 +502,7 @@ type chosenKey struct {
 	PubKey string `toml:"pubkey"`
 }
 
-const chosenHeader = "# Written by the HEM SSH agent window (Choose keys, Settings): the HEM, the\n" +
+const chosenHeader = "# Written by the HEM SSH agent window (Keys..., Settings): the HEM, the\n" +
 	"# keys, how tokens are approved and their lifetime, where the agent's\n" +
 	"# configuration file does not name them.\n\n"
 

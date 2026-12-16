@@ -1,6 +1,6 @@
 # hem-ssh-agent - design
 
-Status: experiment, started 2026-11-21. Design decisions and open questions.
+Status: 0.1, started 2026-11-21. Design decisions and open questions.
 
 ## Goal
 
@@ -27,10 +27,13 @@ never leaves the HEM; the agent only forwards signing requests.
 5. **GUI reused, not new: encedo-wg-hsm's** (Go + Fyne; decided
    2026-11-21 over onchato's Tauri). A separate process in `gui/`; the agent
    stays headless and gets a control channel (below).
-6. **Key type first: Ed25519** (`ssh-ed25519`). The HEM signs pure Ed25519
-   (`POST /api/crypto/exdsa/sign`, `alg: "Ed25519"`, RFC 8032), exactly what
-   SSH needs. ECDSA P-256 (`ecdsa-sha2-nistp256`) later: the HEM signs a
-   digest with `alg: "ECDSA"` and returns `r || s`, which SSH wraps as two mpints.
+6. **Key types: Ed25519 and post-quantum ML-DSA-44 + Ed25519.**
+   `ssh-ed25519`: the HEM signs pure Ed25519 (`POST /api/crypto/exdsa/sign`,
+   `alg: "Ed25519"`, RFC 8032), exactly what SSH needs.
+   `ssh-mldsa44-ed25519` (OpenSSH 10.4+, `@openssh.com` in 10.4 / 10.5): two
+   HEM keys, each signing the composite digest (`pqc/mldsa/sign` with a
+   context, then `exdsa/sign`); `src/composite.rs`, [PQC-ANALYSIS.md](PQC-ANALYSIS.md).
+   ECDSA P-256 and `ssh-mldsa87-p384` later.
 7. **MIT licence.**
 
 ## How it works
@@ -43,15 +46,16 @@ hem-ssh-agent  --- transport: unix socket | Windows named pipe | Pageant
         |  hem-sdk-rust (HTTPS, JSON)
         v
 HEM: GET  /api/keymgmt/get/<kid>      public key        (scope keymgmt:use:<kid>)
-     POST /api/crypto/exdsa/sign      signature         (scope keymgmt:use:<kid>)
+     POST /api/crypto/exdsa/sign      Ed25519 signature (scope keymgmt:use:<kid>)
+     POST /api/crypto/pqc/mldsa/sign  ML-DSA-44 signature, post-quantum keys
 ```
 
 Agent protocol messages handled:
 
 | Request | Answer |
 |---|---|
-| `REQUEST_IDENTITIES` (11) | `IDENTITIES_ANSWER` (12): the configured HEM keys, public keys cached at login |
-| `SIGN_REQUEST` (13) | `SIGN_RESPONSE` (14): `string "ssh-ed25519"` + `string sig(64)` |
+| `REQUEST_IDENTITIES` (11) | `IDENTITIES_ANSWER` (12): the configured HEM keys from their public keys in the configuration; a post-quantum key twice, under the 10.6 name and the 10.4 / 10.5 one |
+| `SIGN_REQUEST` (13) | `SIGN_RESPONSE` (14): `string "ssh-ed25519"` + `string sig(64)`, or the composite signature under the name asked for |
 | anything else (add / remove / lock / extensions) | `FAILURE` (5) - keys are managed on the HEM, not through the agent |
 
 Size: an SSH user-auth blob is a few hundred bytes and `ssh-keygen -Y sign`
@@ -82,7 +86,8 @@ Two ways to get one, both from hem-sdk-rust:
   default `LoginGraceTime` is 120 s.
 - **Phone first, password as the fallback** (`auth = "remote+password"`,
   decided 2026-11-22): a sign without a valid token asks the phone, as
-  `remote`. With no phone at hand, *Use password* in the tray menu (shown
+  `remote`. With no phone at hand, *Use password* (the tray menu or the
+  window's phone countdown, shown
   while the phone is asked; control op `use_password`) stops the wait at
   once - the request is dropped and hem-sdk-rust withdraws it on the broker
   (`DELETE /notify/event/{id}`), so the phone stops showing it and a late
@@ -134,7 +139,7 @@ overrides it. The framing and message shape are encedo-wg-hsm
 | `{"op":"lock"}` | `reply`; drops the token and the session secret |
 | `{"op":"use_password"}` | `reply`; `remote+password`: stops asking the phone, the waiting signs take the next token |
 | `{"op":"reload"}` | `reply`; reads `config.toml` and the window's `chosen.toml` again and serves the HEM and keys they name now (locks first) |
-| `{"op":"unlock_phone"}` | `reply` at once; remote modes: asks the phone for a token now (*Unlock by phone*), the wait and its end show in the snapshot |
+| `{"op":"unlock_phone"}` | `reply` at once; remote modes: asks the phone for a token now (*Approve on phone*), the wait and its end show in the snapshot |
 
 The snapshot (`Status`): `state` (`unconfigured`: no HEM or no keys yet /
 `locked` / `ready` / `waiting` for the phone or the password), `auth` (`password` / `remote` / `remote+password`),
@@ -198,12 +203,13 @@ not done.
 `~/.config/hem-ssh-agent/` (Linux, macOS); `--config` overrides. Format in
 `src/config.rs`: `url`, `auth`, `uv`, `ttl`, `approve_timeout`, `listen`,
 `control`, `pageant`, and `[[key]]` entries
-with `kid` and `pubkey` (the line `hem-ssh-agent pubkey` prints). The public
+with `kid`, for a post-quantum key `kid2` (its Ed25519 half), and `pubkey`
+(the line `hem-ssh-agent pubkey` prints). The public
 key is in the file so the agent lists keys without a token: no phone prompt
 just to list.
 
 `url` and `[[key]]` may be left out (no file at all: password mode). The
-window then shows an address field and *Choose keys...*: it searches the HEM
+window then shows an address field and *Keys...*: it searches the HEM
 for its SSH keys by description - without a token when the HEM allows it
 (`allow_keysearch`, a prefix of 6 bytes or more), otherwise with a
 `keymgmt:search` token (the password typed, or the phone). The descriptions
@@ -232,6 +238,12 @@ not on the control channel, which still carries only tokens. What
 picked from. An unreadable `chosen.toml` at start is logged and the agent
 runs `unconfigured`.
 
+The same list makes keys in the HEM (*New SSH key...*: Ed25519, or a
+post-quantum pair), edits a key's label and address and deletes keys (a pair:
+both keys); a key the agent serves is changed in `chosen.toml` too. The status
+page asks the HEM, without a token, whether the served keys are still there,
+marks those that are not and offers *Remove missing*.
+
 ## Security notes
 
 - Socket / pipe accessible to the current user only. Windows: the pipe's
@@ -257,6 +269,7 @@ runs `unconfigured`.
 ```
 src/agent.rs    HemAgent: the agent protocol answered from the HEM, lock / unlock,
                 password or phone tokens (no platform code)
+src/composite.rs  post-quantum keys: ssh-mldsa44-ed25519 from two HEM keys
 src/note.rs     the note shown on the phone, read from the data to sign
 src/config.rs   config.toml
 src/control.rs  the GUI's control channel: framing, requests, snapshots
@@ -270,20 +283,25 @@ src/bin/hem-ssh-agentw.rs   hem-ssh-agentw.exe (Windows, no console: run in the 
 tests/live.rs   end to end through the real transport and an agent client (HEM_URL)
 tests/control.rs  the control channel through the real transport, offline
 tests/pageant.rs  the Pageant window as PuTTY's client calls it, offline
-gui/            the GUI (Go + Fyne)
+gui/            the GUI (Go + Fyne): pages.go (window, tray menu), keys.go /
+                keyedit.go (the HEM's SSH keys: list, new, edit, delete),
+                descr.go (key descriptions, composite public keys), sync.go
+                (keys gone from the HEM), phonewait.go (the phone's countdown)
 gui/windows/    build.sh (zip), install.ps1 / uninstall.ps1 (per user), icon
-gui/linux/      build.sh (tar.gz), install.sh / uninstall.sh (~/.local, XDG autostart)
+gui/linux/      build.sh (tar.gz, .deb), install.sh / uninstall.sh (~/.local, XDG autostart)
 gui/macos/      build.sh (.app, ad hoc signed), install.sh / uninstall.sh (LaunchAgent)
 hem-sdk-rust/   submodule: the HEM SDK the agent uses
 hem-sdk-go/     submodule: the HEM SDK the window uses
 .github/workflows/  ci.yml (every push: ASCII check + build.yml with bundles uploaded),
                 build.yml (linux, macos, windows x amd64, arm64 - on runners of
                 that kind, macOS amd64 cross-built on arm64: clippy, tests,
-                gui vet/test, gui/<platform>/build.sh); Windows signing to come
+                gui vet/test, gui/<platform>/build.sh), release.yml (a v* tag:
+                a draft release, Windows signed - docs/RELEASING.md)
 ```
 
-Agent protocol: `ssh-agent-lib` 0.6 (MIT/Apache-2.0; framing, messages,
-named pipe and unix socket listeners). Messages not implemented in
+Agent protocol: `ssh-agent-lib` main (`5553eaa`, MIT/Apache-2.0; framing,
+messages, named pipe and unix socket listeners) with `ssh-key` 0.7, for the
+post-quantum key type; back to a crates.io release once there is one. Messages not implemented in
 `HemAgent` answer `FAILURE`, as the library does by default.
 
 ## Windows findings (prototype, 2026-11-21)
@@ -333,7 +351,11 @@ Windows 2.56 (bundled OpenSSH 10.5p1):
    (2026-11-22; Pageant stays off beside a running Pageant).
 4. Linux: unix socket (`SSH_AUTH_SOCK`), then macOS. macOS checked
    2026-11-22 (CLI, ssh, SSHSIG, git signing, the GUI's live test).
-5. Confirm-per-sign, signed binaries (Authenticode, Developer ID).
+5. Post-quantum keys (`ssh-mldsa44-ed25519`) - **done** (2026-12-16),
+   tested against OpenSSH 10.5 and 10.6.
+6. Releases: `release.yml`, Windows signed through Azure Artifact Signing,
+   a `.deb` for Linux - **written** (2026-12-17), not run yet.
+7. Confirm-per-sign; macOS Developer ID and notarisation.
 
 ## Open
 

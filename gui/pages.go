@@ -1,10 +1,10 @@
 package main
 
-// The window and the tray menu. The tray menu is the main way in: its first
-// line says the state, then only what can be done now. The window is one
-// fixed-size window whose content is one page at a time, each with one job
-// and one main button: Status, Unlock, Sign in (to list keys), SSH keys,
-// New SSH key, Key created, the first-run setup and Settings.
+// The window and the tray menu. The tray menu says the state, offers the one
+// action it calls for, Open window and Quit. The window is one fixed-size
+// window whose content is one page at a time, each with one job: Status,
+// Unlock, Sign in (to list keys), SSH keys, New SSH key, Key created, Edit,
+// Delete, the first-run setup, Settings and Test phone.
 //
 // The pages are drawn again from the state on every change (renderWindow);
 // the fields a person types into (password, address, key name) are made once
@@ -807,7 +807,7 @@ func enable(w disabler, on bool) {
 
 // onSaveSettings: the approval and the lifetime go to chosen.toml and the
 // agent reloads (which locks it: its tokens were got the old way); another
-// address opens Choose keys for it - the keys of the old one do not count.
+// address opens Keys... for it - the keys of the old one do not count.
 func (u *ui) onSaveSettings() {
 	if u.busy {
 		return

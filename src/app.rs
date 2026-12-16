@@ -41,8 +41,9 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// List the HEM's SSH keys (kid and label): Ed25519 with the private key in
-    /// the HEM, description starting with ETSSSH.
+    /// List the HEM's SSH keys (kid and label): Ed25519 keys and post-quantum
+    /// pairs with the private keys in the HEM, by their descriptions (ETSSSH: /
+    /// ETSSSH/).
     Keys {
         /// HEM address; default: `url` from the configuration file.
         #[arg(long, env = "HEM_URL")]
@@ -466,7 +467,7 @@ async fn run(
     let url = cfg.url.clone().unwrap_or_default();
     log::info!("hem-ssh-agent {} for {}", env!("CARGO_PKG_VERSION"), if url.is_empty() { "the window's choice" } else { &url });
     if keys.is_empty() {
-        log::info!("no keys yet: the window's Choose keys ({})", chosen.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
+        log::info!("no keys yet: the window's Keys... ({})", chosen.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
     }
     for k in &keys {
         log::info!("key {}: {}", k.name(), k.openssh());

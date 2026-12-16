@@ -35,5 +35,5 @@ Password mode: Unlock from the tray icon. "Remember the password until Lock"
 keeps the key derived from it in the window, which renews the agent's token
 by itself; off, unlock again when the token expires.
 
-Log: %LOCALAPPDATA%\hem-ssh-agent\agent.log (tray: Show log)
+Log: %LOCALAPPDATA%\hem-ssh-agent\agent.log (Settings: Show log)
 Source, licence (MIT): https://github.com/encedo/hem-ssh-agent
