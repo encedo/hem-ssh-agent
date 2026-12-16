@@ -71,11 +71,8 @@ func TestChoiceLabelAndAddress(t *testing.T) {
 }
 
 func TestNewKeyDescrAndLabel(t *testing.T) {
-	if got := string(newKeyDescr("laptop 2026")); got != "ETSSSH:laptop 2026" {
+	if got := string(classicDescr("laptop 2026", "")); got != "ETSSSH:laptop 2026" {
 		t.Errorf("descr %q", got)
-	}
-	if !strings.HasPrefix(string(newKeyDescr("x")), sshDescrPrefix) {
-		t.Error("the search prefix is lost")
 	}
 	for s, ok := range map[string]bool{"laptop 2026": true, "": false, "zażółć": false, "a\tb": false, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false} {
 		if validLabel(s) != ok {

@@ -204,11 +204,26 @@ just to list.
 
 `url` and `[[key]]` may be left out (no file at all: password mode). The
 window then shows an address field and *Choose keys...*: it searches the HEM
-for Ed25519 keys whose description starts with `ETSSSH` - without a token
-when the HEM allows it (`allow_keysearch`, a 6-byte prefix), otherwise with
-a `keymgmt:search` token (the password typed, or the phone) - the person
-picks up to 8, their public keys are read with one `keymgmt:use:<kid>`
-token, and the window writes `chosen.toml` beside `config.toml` (the same
+for its SSH keys by description - without a token when the HEM allows it
+(`allow_keysearch`, a prefix of 6 bytes or more), otherwise with a
+`keymgmt:search` token (the password typed, or the phone). The descriptions
+(owner, 2026-12-16; `gui/descr.go`, at most 128 bytes):
+
+| Key | Description |
+|---|---|
+| classic, Ed25519 | `ETSSSH:<label>[,<address>]` |
+| post-quantum, ML-DSA-44 | `ETSSSH/<kid of the Ed25519 half>:<label>[,<address>]` |
+| its Ed25519 half | `ETSSSHsub:<kid of the ML-DSA-44 key>` |
+
+The seventh byte tells the kind. `<address>` is the optional rest of an ssh
+address, `[login@]host[:port]`; the label takes no comma. The address is
+readable without a login, like the whole description. Keys made before
+this (just `ETSSSH`) are classic ones without an address, so classic keys
+are searched by `ETSSSH` and the other two kinds filtered out. The window
+makes a pair as: the half (`ETSSSHsub:`), the ML-DSA-44 key naming it, then
+the half's link back (`keymgmt:gen` + `keymgmt:upd`). The person picks keys
+for up to 8 HEM keys (a pair takes two), their public keys are read with one
+`keymgmt:use:<kid>` token, and the window writes `chosen.toml` beside `config.toml` (the same
 `url` / `[[key]]` shape) and sends `reload`. That token holds the scopes the
 agent signs with, so the window then hands it over (`token`, `source` phone or
 password): one approval chooses the keys and unlocks the agent; refused

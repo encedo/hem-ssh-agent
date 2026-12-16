@@ -85,7 +85,9 @@ func canUnlockPhone(s Status) bool {
 }
 
 type KeyInfo struct {
-	Kid     string `json:"kid"`
+	Kid string `json:"kid"`
+	// Kid2: the Ed25519 half of a post-quantum key ("" for a classic one).
+	Kid2    string `json:"kid2,omitempty"`
 	Comment string `json:"comment"`
 	// The OpenSSH public key line (an older agent leaves it out).
 	Public string `json:"public,omitempty"`

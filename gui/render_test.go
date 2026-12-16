@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -72,4 +73,28 @@ func TestRenderPages(t *testing.T) {
 	u.message = "Sent. The phone should show 1234 5678."
 	u.renderWindow()
 	shot("test-phone")
+	// The keys flow with a post-quantum pair.
+	ed := bytes.Repeat([]byte{9}, 32)
+	pq := hemKey{KID: "39697d0882ee3ce50c9c0380f97aef8d", Label: "laptop PQ", PubKey: bytes.Repeat([]byte{7}, mldsa44PK),
+		KID2: "af6c0dc2ccf97d2f691561620496cd1c", PubKey2: ed, Addr: "git@example.com"}
+	u.ks, u.ksAddr = newKeySession(u.last.URL, nil, true), u.last.URL
+	u.hemKeys = []hemKey{{KID: "0123456789abcdef0123456789abcdef", Label: "laptop 2026", PubKey: ed}, pq}
+	u.ticked = map[string]bool{pq.KID: true}
+	u.message = ""
+	u.page = pageKeys
+	u.renderWindow()
+	shot("keys-pqc")
+	u.keyName.SetText("laptop PQ")
+	u.keyAddr.SetText("git@example.com")
+	u.keyPQC.SetChecked(true)
+	u.page = pageNewKey
+	u.renderWindow()
+	shot("new-key")
+	u.created = &pq
+	u.page = pageCreated
+	u.renderWindow()
+	shot("created-pqc")
+	u.last.State, u.last.Keys = "ready", []KeyInfo{{Kid: pq.KID, Kid2: pq.KID2, Comment: pq.Label, Public: func() string { l, _ := opensshLine(pq); return l }()}}
+	u.go2(pageStatus)
+	shot("status-pqc")
 }

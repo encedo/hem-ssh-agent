@@ -78,6 +78,8 @@ type winState struct {
 	sshUses, sshKnown bool
 	addr              *widget.Entry
 	keyName           *widget.Entry
+	keyAddr           *widget.Entry
+	keyPQC            *widget.Check
 	// message: the outcome of the last action on this page; cleared when the
 	// page changes.
 	message string
@@ -140,6 +142,10 @@ func (u *ui) build() {
 	u.keyName = widget.NewEntry()
 	u.keyName.SetPlaceHolder("e.g. laptop 2026")
 	u.keyName.OnSubmitted = func(string) { u.submit() }
+	u.keyAddr = widget.NewEntry()
+	u.keyAddr.SetPlaceHolder("optional, e.g. git@example.com:22")
+	u.keyAddr.OnSubmitted = func(string) { u.submit() }
+	u.keyPQC = widget.NewCheck("Post-quantum (ML-DSA-44 + Ed25519)", nil)
 	u.ticked = map[string]bool{}
 	u.win.SetFixedSize(true) // a small dialog: no maximise, no resize
 	u.win.Resize(fyne.NewSize(winW, winH))
@@ -543,9 +549,13 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 		for _, k := range s.Keys {
 			var copy fyne.CanvasObject
 			if hk, ok := servedKey(k); ok {
-				copy = container.NewCenter(u.copyMenu(func(f func(hemKey)) { f(hk) }))
+				copy = container.NewCenter(u.copyMenu(hk, func(f func(hemKey)) { f(hk) }))
 			}
-			keys.Add(container.NewBorder(nil, nil, nil, copy, widget.NewLabel(oneLine(k.Comment))))
+			name := oneLine(k.Comment)
+			if k.Kid2 != "" {
+				name += "  (post-quantum)"
+			}
+			keys.Add(container.NewBorder(nil, nil, nil, copy, widget.NewLabel(name)))
 		}
 		body.Add(widget.NewCard("", "", keys))
 		if h := u.sshHint(); h != nil {
@@ -1136,7 +1146,11 @@ func (u *ui) cancelKeys() {
 }
 
 func (u *ui) keysPage() fyne.CanvasObject {
-	top := vbox(u.steps(3), muted(fmt.Sprintf("Tick the keys ssh and git may use (up to %d) - %s", maxKeys, host(u.ksAddr))))
+	tick := fmt.Sprintf("Tick the keys ssh and git may use (up to %d) - %s", maxKeys, host(u.ksAddr))
+	if slices.ContainsFunc(u.hemKeys, hemKey.pqc) {
+		tick = fmt.Sprintf("Tick the keys ssh and git may use (up to %d, a post-quantum one counts 2) - %s", maxKeys, host(u.ksAddr))
+	}
+	top := vbox(u.steps(3), muted(tick))
 	rows := container.NewVBox()
 	for i := range u.hemKeys {
 		if i > 0 {
@@ -1154,6 +1168,8 @@ func (u *ui) keysPage() fyne.CanvasObject {
 	}
 	add := widget.NewButtonWithIcon("New SSH key...", theme.ContentAddIcon(), func() {
 		u.keyName.SetText("")
+		u.keyAddr.SetText("")
+		u.keyPQC.SetChecked(false)
 		u.page, u.message = pageNewKey, ""
 		u.renderWindow()
 		u.focus()
@@ -1175,10 +1191,11 @@ func (u *ui) keysPage() fyne.CanvasObject {
 
 // countTicked: the main button says how many keys it serves.
 func (u *ui) countTicked() {
-	n := 0
+	n, slots := 0, 0
 	for _, k := range u.hemKeys {
 		if u.ticked[k.KID] {
 			n++
+			slots += len(k.kids())
 		}
 	}
 	switch n {
@@ -1187,7 +1204,7 @@ func (u *ui) countTicked() {
 	default:
 		u.useBtn.SetText(fmt.Sprintf("Use %d keys", n))
 	}
-	if n == 0 || n > maxKeys || u.busy {
+	if n == 0 || slots > maxKeys || u.busy {
 		u.useBtn.Disable()
 	} else {
 		u.useBtn.Enable()
@@ -1206,9 +1223,15 @@ func (u *ui) keyRow(i int) fyne.CanvasObject {
 	if label == "" {
 		label = "(no label)"
 	}
+	if k.pqc() {
+		label += "  (post-quantum)"
+	}
 	sub := "kid " + k.KID[:min(16, len(k.KID))] + "..."
 	if fp, err := fingerprint(k); err == nil {
 		sub = fp
+	}
+	if k.Addr != "" {
+		sub = k.Addr + "  ·  " + sub
 	}
 	fp := widget.NewLabelWithStyle(sub, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 	fp.Importance = widget.LowImportance
@@ -1217,26 +1240,37 @@ func (u *ui) keyRow(i int) fyne.CanvasObject {
 	name := bold(label)
 	name.Truncation = fyne.TextTruncateEllipsis
 	text := container.New(layout.NewCustomPaddedVBoxLayout(-12), name, fp)
-	return container.NewBorder(nil, nil, chk, container.NewCenter(u.copyButton(k.KID)), text)
+	return container.NewBorder(nil, nil, chk, container.NewCenter(u.copyButton(k)), text)
 }
 
 // copyButton: Copy, and a menu of what to copy or where to put the public key.
-func (u *ui) copyButton(kid string) *widget.Button {
-	return u.copyMenu(func(f func(hemKey)) { u.withPub(kid, f) })
+func (u *ui) copyButton(k hemKey) *widget.Button {
+	return u.copyMenu(k, func(f func(hemKey)) { u.withPub(k.KID, f) })
 }
 
-// copyMenu: Copy with its menu; with runs an item once the key is known.
-func (u *ui) copyMenu(with func(func(hemKey))) *widget.Button {
+// copyMenu: Copy with its menu for key k; with runs an item once the public
+// key is known.
+func (u *ui) copyMenu(k hemKey, with func(func(hemKey))) *widget.Button {
 	var b *widget.Button
 	b = widget.NewButtonWithIcon("Copy", theme.MenuDropDownIcon(), func() {
-		m := fyne.NewMenu("",
-			fyne.NewMenuItem("Copy public key", func() { with(u.copyPublic) }),
+		items := []*fyne.MenuItem{fyne.NewMenuItem("Copy public key", func() { with(u.copyPublic) })}
+		if k.pqc() {
+			items = append(items, fyne.NewMenuItem("Copy public key for OpenSSH 10.4 / 10.5", func() { with(u.copyPublicOld) }))
+		}
+		items = append(items,
 			fyne.NewMenuItem("Copy as git signer", func() { with(u.copySigner) }),
-			fyne.NewMenuItem("Copy fingerprint", func() { with(u.copyFingerprint) }),
+			fyne.NewMenuItem("Copy fingerprint", func() { with(u.copyFingerprint) }))
+		if cmd := sshCommand(k.Addr); cmd != "" {
+			items = append(items, fyne.NewMenuItem("Copy "+cmd, func() {
+				u.app.Clipboard().SetContent(cmd)
+				u.say("Copied: " + cmd)
+			}))
+		}
+		items = append(items,
 			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItem("Save as .pub file...", func() { with(u.savePub) }),
-			fyne.NewMenuItem("Add to ~/.ssh/authorized_keys", func() { with(u.addAuthorized) }),
-		)
+			fyne.NewMenuItem("Add to ~/.ssh/authorized_keys", func() { with(u.addAuthorized) }))
+		m := fyne.NewMenu("", items...)
 		widget.ShowPopUpMenuAtRelativePosition(m, u.win.Canvas(), fyne.NewPos(0, b.Size().Height), b)
 	})
 	b.IconPlacement = widget.ButtonIconTrailingText
@@ -1245,6 +1279,13 @@ func (u *ui) copyMenu(with func(func(hemKey))) *widget.Button {
 
 // servedKey: a key the agent serves, from its public key line.
 func servedKey(k KeyInfo) (hemKey, bool) {
+	if mldsa, ed, ok := parseComposite(k.Public); ok {
+		kid2 := k.Kid2
+		if kid2 == "" {
+			kid2 = "?" // an agent that does not report the half: a pair all the same
+		}
+		return hemKey{KID: k.Kid, Label: k.Comment, PubKey: mldsa, KID2: kid2, PubKey2: ed}, true
+	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.Public))
 	if err != nil {
 		return hemKey{}, false
@@ -1288,7 +1329,7 @@ func (u *ui) withPub(kid string, f func(hemKey)) {
 	if i < 0 {
 		return
 	}
-	if u.hemKeys[i].PubKey != nil {
+	if u.hemKeys[i].read() {
 		f(u.hemKeys[i])
 		return
 	}
@@ -1323,9 +1364,9 @@ func (u *ui) withPub(kid string, f func(hemKey)) {
 				u.renderWindow()
 				return
 			}
-			u.hemKeys[i].PubKey = one[0].PubKey
+			u.hemKeys[i] = one[0]
 			if u.created != nil && u.created.KID == kid {
-				u.created.PubKey = one[0].PubKey
+				*u.created = one[0]
 			}
 			u.message = ""
 			u.renderWindow()
@@ -1358,10 +1399,21 @@ func (u *ui) copyPublic(k hemKey) {
 	u.say("Public key of \"" + oneLine(k.Label) + "\" copied.")
 }
 
+// copyPublicOld: a post-quantum key under the name of OpenSSH 10.4 / 10.5.
+func (u *ui) copyPublicOld(k hemKey) {
+	line, err := opensshLineAs(k, true)
+	if err != nil {
+		u.say("No public key: " + err.Error())
+		return
+	}
+	u.app.Clipboard().SetContent(line)
+	u.say("Public key of \"" + oneLine(k.Label) + "\" copied, for OpenSSH 10.4 / 10.5.")
+}
+
 // copySigner: a git allowed_signers line - the principal (git's user.email,
 // "*" when none is set) and the key, without its comment.
 func (u *ui) copySigner(k hemKey) {
-	pub, err := ssh.NewPublicKey(ed25519.PublicKey(k.PubKey))
+	pub, err := k.sshKey(false)
 	if err != nil {
 		u.say("No public key: " + err.Error())
 		return
@@ -1387,10 +1439,7 @@ func (u *ui) copyFingerprint(k hemKey) {
 }
 
 func fingerprint(k hemKey) (string, error) {
-	if len(k.PubKey) != ed25519.PublicKeySize {
-		return "", errors.New("not read yet")
-	}
-	pub, err := ssh.NewPublicKey(ed25519.PublicKey(k.PubKey))
+	pub, err := k.sshKey(false)
 	if err != nil {
 		return "", err
 	}
@@ -1435,11 +1484,23 @@ func fileName(label string) string {
 
 // addAuthorized appends the key to ~/.ssh/authorized_keys (made 0700 / 0600
 // when missing) unless it is there already.
+// A post-quantum key goes in under both names: an sshd of OpenSSH 10.4 /
+// 10.5 knows only the old one, 10.6 the new one, and either skips the line
+// it does not know.
 func (u *ui) addAuthorized(k hemKey) {
 	line, err := opensshLine(k)
 	if err != nil {
 		u.say("No public key: " + err.Error())
 		return
+	}
+	lines := []string{line}
+	if k.pqc() {
+		old, err := opensshLineAs(k, true)
+		if err != nil {
+			u.say("No public key: " + err.Error())
+			return
+		}
+		lines = append(lines, old)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1453,12 +1514,22 @@ func (u *ui) addAuthorized(k hemKey) {
 		u.say("authorized_keys not read: " + err.Error())
 		return
 	}
-	blob := strings.Fields(line)[1]
-	for _, l := range strings.Split(string(old), "\n") {
-		if f := strings.Fields(l); slicesContains(f, blob) {
-			u.say("Already in ~/.ssh/authorized_keys.")
-			return
+	var add []string
+	for _, line := range lines {
+		blob, there := strings.Fields(line)[1], false
+		for _, l := range strings.Split(string(old), "\n") {
+			if f := strings.Fields(l); slicesContains(f, blob) {
+				there = true
+				break
+			}
 		}
+		if !there {
+			add = append(add, line)
+		}
+	}
+	if len(add) == 0 {
+		u.say("Already in ~/.ssh/authorized_keys.")
+		return
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		u.say("Not added: " + err.Error())
@@ -1474,7 +1545,9 @@ func (u *ui) addAuthorized(k hemKey) {
 	if len(old) > 0 && old[len(old)-1] != '\n' {
 		b.WriteByte('\n')
 	}
-	b.WriteString(line + "\n")
+	for _, line := range add {
+		b.WriteString(line + "\n")
+	}
 	if _, err := f.Write(b.Bytes()); err != nil {
 		u.say("Not added: " + err.Error())
 		return
@@ -1501,7 +1574,11 @@ func (u *ui) onUseKeys() {
 			picked = append(picked, k)
 		}
 	}
-	if len(picked) == 0 || len(picked) > maxKeys || u.busy || u.ks == nil {
+	slots := 0
+	for _, k := range picked {
+		slots += len(k.kids())
+	}
+	if len(picked) == 0 || slots > maxKeys || u.busy || u.ks == nil {
 		return
 	}
 	ks, addr := u.ks, u.ksAddr
@@ -1544,7 +1621,7 @@ func (u *ui) onUseKeys() {
 				if len(ks.pass) > 0 && passwordAllowed(s) {
 					st := Status{URL: addr, TTL: s.TTL}
 					for _, k := range picked {
-						st.Keys = append(st.Keys, KeyInfo{Kid: k.KID, Comment: k.Label})
+						st.Keys = append(st.Keys, KeyInfo{Kid: k.KID, Kid2: k.KID2, Comment: k.Label})
 					}
 					if _, err := u.login(st, slices.Clone(ks.pass), keep); err != nil {
 						log.Printf("hem-ssh-agent-gui: unlocking after Use keys: %v", err)
@@ -1588,13 +1665,16 @@ func keysError(err error) string {
 // --- New SSH key ---
 
 func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
-	items := [][2]fyne.CanvasObject{field("Name", u.keyName, "Shown in the list and in ssh-add -l")}
+	items := [][2]fyne.CanvasObject{
+		field("Name", u.keyName, "Shown in the list and in ssh-add -l"),
+		field("Address", u.keyAddr, "[login@]host[:port] - kept in the HEM beside the key, readable without a login"),
+	}
 	needPass := u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s)
 	if needPass {
 		items = append(items, field("Password", u.pass, ""))
 	}
-	info := container.NewBorder(nil, nil, widget.NewIcon(theme.InfoIcon()), nil, muted("Ed25519, made inside the HEM - it never leaves it. Ticked for use at once."))
-	body := vbox(heading("New SSH key"), form(items...), info)
+	info := container.NewBorder(nil, nil, widget.NewIcon(theme.InfoIcon()), nil, muted("Made inside the HEM - it never leaves it. Ticked for use at once. Post-quantum: two HEM keys, for servers with OpenSSH 10.4 or newer."))
+	body := vbox(heading("New SSH key"), form(items...), u.keyPQC, info)
 	var lead fyne.CanvasObject
 	if needPass && u.ks.phone {
 		lead = link("Approve on phone instead", func() { u.createKey(nil) })
@@ -1625,13 +1705,13 @@ func (u *ui) onCreateKey() {
 // createKey makes an Ed25519 key in the HEM (a keymgmt:gen token), its
 // description the SSH prefix the search looks for, then reads its public key.
 func (u *ui) createKey(pass []byte) {
-	name := strings.TrimSpace(u.keyName.Text)
+	name, addr, pqc := strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text), u.keyPQC.Checked
 	if name == "" {
 		u.say("Give the key a name.")
 		return
 	}
-	if !validLabel(name) {
-		u.say(fmt.Sprintf("The name: up to %d characters, plain letters, digits and punctuation (no accents).", maxLabel))
+	if err := checkNewKey(name, addr, pqc); err != nil {
+		u.say(upperFirst(err.Error()) + ".")
 		return
 	}
 	if u.busy || u.ks == nil {
@@ -1650,7 +1730,12 @@ func (u *ui) createKey(pass []byte) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		k, err := ks.create(ctx, name)
+		k, err := ks.create(ctx, name, addr, pqc)
+		warn := ""
+		if errors.Is(err, errNoLinkBack) {
+			log.Printf("hem-ssh-agent-gui: %v", err)
+			warn, err = upperFirst(errNoLinkBack.Error())+".", nil
+		}
 		if err == nil {
 			one := []hemKey{k}
 			if _, err = ks.complete(ctx, one); err == nil {
@@ -1670,7 +1755,7 @@ func (u *ui) createKey(pass []byte) {
 			sort.SliceStable(u.hemKeys, func(i, j int) bool { return u.hemKeys[i].Label < u.hemKeys[j].Label })
 			u.ticked[k.KID] = true
 			u.created = &k
-			u.page, u.message = pageCreated, ""
+			u.page, u.message = pageCreated, warn
 			u.renderWindow()
 		})
 	}()
@@ -1695,9 +1780,18 @@ func (u *ui) createdPage() fyne.CanvasObject {
 	pub := widget.NewLabelWithStyle(line, fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 	pub.Wrapping = fyne.TextWrapBreak
 	pub.SizeName = theme.SizeNameCaptionText
-	body := vbox(head, widget.NewSeparator(), bold("Public key"), widget.NewCard("", "", pub),
-		container.NewHBox(u.copyButton(k.KID)),
-		muted("GitHub: Settings > SSH and GPG keys > New SSH key - paste it as an Authentication key and again as a Signing key."))
+	var shown fyne.CanvasObject = pub
+	if k.pqc() && err == nil {
+		// About 1.8 kB: one line of it, and Copy for the whole.
+		pub.Wrapping, pub.Truncation = fyne.TextWrapOff, fyne.TextTruncateEllipsis
+		shown = vbox(pub, muted(fmt.Sprintf("%d characters - Copy takes the whole key.", len(line))))
+	}
+	where := muted("GitHub: Settings > SSH and GPG keys > New SSH key - paste it as an Authentication key and again as a Signing key.")
+	if k.pqc() {
+		where = muted("For servers with OpenSSH 10.6 or newer; for 10.4 / 10.5 copy it under their name (Copy menu). Hosting services may not take post-quantum keys yet.")
+	}
+	body := vbox(head, widget.NewSeparator(), bold("Public key"), widget.NewCard("", "", shown),
+		container.NewHBox(u.copyButton(*k)), where)
 	return frame(container.NewVScroll(body), u.buttons(nil, primary("Done", func() {
 		u.page, u.message = pageKeys, ""
 		u.renderWindow()

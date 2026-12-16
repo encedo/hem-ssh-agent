@@ -303,27 +303,65 @@ fn https_only(url: String) -> Res<String> {
     }
 }
 
-/// The description prefix of the HEM keys meant for SSH (owner, 2026-11-24);
-/// the window's Choose keys searches for the same (gui/keys.go). Six bytes:
-/// the least the HEM searches for without a token.
-const SSH_DESCR_PREFIX: &[u8] = b"ETSSSH";
+/// The descriptions of the HEM's SSH keys (owner, 2026-12-16; the window's
+/// gui/descr.go): the seventh byte tells the kind, so a prefix search finds
+/// one kind only.
+///
+/// - classic, Ed25519: `ETSSSH:<label>[,<address>]`
+/// - post-quantum, ML-DSA-44: `ETSSSH/<kid of the Ed25519 half>:<label>[,<address>]`
+/// - its Ed25519 half: `ETSSSHsub:<kid of the ML-DSA-44 key>`
+///
+/// Classic keys are searched by the six bytes: those made before the kinds
+/// have just `ETSSSH` (and anything but `/` or `sub` after it).
+const DESCR_SSH: &[u8] = b"ETSSSH";
+const DESCR_PQC: &[u8] = b"ETSSSH/";
+const DESCR_HALF: &[u8] = b"ETSSSHsub";
 
-/// The HEM's SSH keys: Ed25519, the private half in the HEM (`PKEY` - an
-/// imported public key cannot sign), description starting with
-/// `SSH_DESCR_PREFIX`. Without a token first (the HEM answers a 6-byte prefix
-/// search when `allow_keysearch` is on); refused, with a `keymgmt:search` token.
+/// A classic SSH key's description: not a post-quantum key's or a half's.
+fn classic(descr: &[u8]) -> bool {
+    descr.starts_with(DESCR_SSH) && !descr.starts_with(DESCR_PQC) && !descr.starts_with(DESCR_HALF)
+}
+
+/// The kid of the Ed25519 half in a post-quantum key's description.
+fn pqc_half(descr: &[u8]) -> Option<String> {
+    let rest = descr.strip_prefix(DESCR_PQC)?;
+    let kid = std::str::from_utf8(rest.get(..32)?).ok()?;
+    (rest.get(32) == Some(&b':') && kid.bytes().all(|b| b.is_ascii_hexdigit())).then(|| kid.to_ascii_lowercase())
+}
+
+/// The HEM's SSH keys: classic Ed25519 ones and post-quantum ML-DSA-44 +
+/// Ed25519 pairs, the private half in the HEM (`PKEY` - an imported public
+/// key cannot sign). Without a token first (the HEM answers a prefix search
+/// of 6 bytes or more when `allow_keysearch` is on); refused, with a
+/// `keymgmt:search` token.
 async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
     let hem = Hem::new(&url(url_flag, cfg.as_ref())?, HemOptions::default())?;
-    let opts = || SearchOptions { key_type: Some("ED25519".into()), ..Default::default() };
-    let found = match hem.search_keys_all(None, SSH_DESCR_PREFIX, opts()).await {
-        Err(e) if e.status == 401 || e.status == 403 => {
-            let tok = cli_token(&hem, cfg.as_ref(), vec!["keymgmt:search".into()], "list SSH keys").await?;
-            hem.search_keys_all(&tok, SSH_DESCR_PREFIX, opts()).await?
+    let mut tok: Option<String> = None;
+    for (prefix, key_type) in [(DESCR_SSH, "ED25519"), (DESCR_PQC, "MLDSA44")] {
+        let opts = || SearchOptions { key_type: Some(key_type.into()), ..Default::default() };
+        let found = match hem.search_keys_all(tok.as_deref(), prefix, opts()).await {
+            Err(e) if tok.is_none() && (e.status == 401 || e.status == 403) => {
+                let t = cli_token(&hem, cfg.as_ref(), vec!["keymgmt:search".into()], "list SSH keys").await?;
+                let r = hem.search_keys_all(t.as_str(), prefix, opts()).await;
+                tok = Some(t);
+                r
+            }
+            r => r,
+        };
+        let found = match found {
+            Err(e) if e.status == 404 => continue, // a HEM with no match answers 404
+            r => r?,
+        };
+        for k in found.into_iter().filter(|k| k.key_type == key_type && k.flags.iter().any(|f| f == "PKEY")) {
+            match key_type {
+                "ED25519" if k.description.as_deref().is_some_and(classic) => println!("{}  {}", k.kid, k.label),
+                "ED25519" => continue,
+                _ => match k.description.as_deref().and_then(pqc_half) {
+                    Some(half) => println!("{}  {}  (post-quantum: --kid {} --kid2 {half})", k.kid, k.label, k.kid),
+                    None => continue,
+                },
+            }
         }
-        r => r?,
-    };
-    for k in found.into_iter().filter(|k| k.key_type == "ED25519" && k.flags.iter().any(|f| f == "PKEY")) {
-        println!("{}  {}", k.kid, k.label);
     }
     Ok(())
 }
@@ -618,7 +656,27 @@ fn uninstall() -> Res<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::https_only;
+    use super::{classic, https_only, pqc_half};
+
+    #[test]
+    fn classic_keys_old_and_new() {
+        for d in ["ETSSSH", "ETSSSH:laptop", "ETSSSH hem-ssh-agent choose-keys test"] {
+            assert!(classic(d.as_bytes()), "{d}");
+        }
+        for d in ["ETSSSH/af6c0dc2ccf97d2f691561620496cd1c:x", "ETSSSHsub:af6c", "EXTAID"] {
+            assert!(!classic(d.as_bytes()), "{d}");
+        }
+    }
+
+    #[test]
+    fn the_half_of_a_post_quantum_key() {
+        let k = "af6c0dc2ccf97d2f691561620496cd1c";
+        assert_eq!(pqc_half(format!("ETSSSH/{k}:laptop,git@example.com").as_bytes()).as_deref(), Some(k));
+        assert_eq!(pqc_half(format!("ETSSSH/{}:x", k.to_uppercase()).as_bytes()).as_deref(), Some(k));
+        for bad in ["ETSSSH:laptop".to_owned(), format!("ETSSSH/{k}laptop"), "ETSSSH/xyz:a".into(), format!("ETSSSHsub:{k}")] {
+            assert_eq!(pqc_half(bad.as_bytes()), None, "{bad}");
+        }
+    }
 
     #[test]
     fn the_hem_only_over_https() {   // DEV-532

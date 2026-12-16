@@ -215,6 +215,10 @@ pub struct Status {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct KeyInfo {
     pub kid: String,
+    /// The Ed25519 half of a post-quantum composite key: the window's
+    /// password login asks for its scope too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kid2: Option<String>,
     pub comment: String,
     /// The OpenSSH public key line: the window copies it without a login.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -423,7 +427,7 @@ mod tests {
                 auth: "password".into(),
                 url: String::new(),
                 ttl: None,
-                keys: vec![KeyInfo { kid: "00".into(), comment: "c".into(), public: String::new() }],
+                keys: vec![KeyInfo { kid: "00".into(), kid2: None, comment: "c".into(), public: String::new() }],
                 expires_at: None,
                 source: None,
                 kept: false,

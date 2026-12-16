@@ -678,9 +678,12 @@ func (u *ui) handOverToken(c *hem.Client, s Status, pass []byte) (time.Time, err
 	defer cancel()
 	// Check-in first, it sets the HEM clock; a HEM behind an air gap works without it.
 	_ = c.Checkin(ctx)
-	scopes := make([]string, len(s.Keys))
-	for i, k := range s.Keys {
-		scopes[i] = "keymgmt:use:" + k.Kid
+	var scopes []string
+	for _, k := range s.Keys {
+		scopes = append(scopes, "keymgmt:use:"+k.Kid)
+		if k.Kid2 != "" {
+			scopes = append(scopes, "keymgmt:use:"+k.Kid2)
+		}
 	}
 	ttl := s.TTL
 	if ttl <= 0 {
