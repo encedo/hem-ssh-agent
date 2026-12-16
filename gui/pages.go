@@ -1487,8 +1487,10 @@ func (u *ui) savePub(k hemKey) {
 		u.say("Saved as " + w.URI().Name() + ".")
 	}, u.win)
 	d.SetFileName(fileName(k.Label) + ".pub")
-	d.Resize(fyne.NewSize(winW-20, winH-20))
+	// Shown first: Fyne's FileDialog.Resize before Show reads its dialog,
+	// still nil, and the window dies (fyne 2.8.0 dialog/file.go).
 	d.Show()
+	d.Resize(fyne.NewSize(winW-20, winH-20))
 }
 
 func fileName(label string) string {
