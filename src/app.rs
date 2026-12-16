@@ -56,7 +56,7 @@ enum Cmd {
         #[arg(long)]
         kid: String,
         /// A composite key's Ed25519 half (an Ed25519 key of its own): the
-        /// line is then `ssh-mldsa44-ed25519` (see docs/ANALIZA-PQC.md).
+        /// line is then `ssh-mldsa44-ed25519` (see docs/PQC-ANALYSIS.md).
         #[arg(long)]
         kid2: Option<String>,
     },

@@ -33,8 +33,8 @@ says yes.
 
 Status: early (0.1). Ed25519 and post-quantum keys work end to end against
 OpenSSH 10.5 and 10.6. Linux packaging is being tested. Design:
-[docs/DESIGN.md](docs/DESIGN.md); post-quantum analysis (Polish):
-[docs/ANALIZA-PQC.md](docs/ANALIZA-PQC.md).
+[docs/DESIGN.md](docs/DESIGN.md); post-quantum analysis:
+[docs/PQC-ANALYSIS.md](docs/PQC-ANALYSIS.md).
 
 ## Install
 
