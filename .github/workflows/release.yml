@@ -1,0 +1,264 @@
+name: Release
+
+# A version tag (v<Cargo.toml version>, e.g. v0.1.0) builds every platform,
+# signs the Windows executables and puts the release's files into a draft
+# GitHub Release for a person to read over and publish. A manual run builds
+# the same and releases nothing; it signs only when asked.
+#
+# The shape is encedo-chat's and encedo-wg-hsm's: the draft exists before the
+# matrix does, the builds and the signing fill in behind it, and publishing
+# stays a click. Nothing becomes public by itself. docs/RELEASING.md has the
+# steps and what Azure needs.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: >-
+          Sign the Windows build with the company certificate. The run waits
+          for a reviewer before anything is signed.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # First, so the jobs behind it only ever add to one release. The tag must
+  # name the version the bundles carry (Cargo.toml, gui/ipc.go - the build
+  # scripts check those two agree), or the release would say one version and
+  # ship another. An existing release - a re-run, or one started by hand - is
+  # left as it is.
+  draft:
+    name: draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: Cargo.toml
+          sparse-checkout-cone-mode: false
+
+      - name: The tag names the version
+        run: |
+          set -eu
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
+          case "$GITHUB_REF_NAME" in
+            "v$version"|"v$version"-*) echo "tag $GITHUB_REF_NAME, version $version" ;;
+            *) echo "tag $GITHUB_REF_NAME does not name Cargo.toml's version $version" >&2; exit 1 ;;
+          esac
+
+      - name: Create the draft if the tag has none
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a release for $TAG exists - leaving it alone"
+            exit 0
+          fi
+          # A hyphen is a pre-release by semver's own rule: v0.1.0-rc1.
+          pre=false
+          case "$TAG" in *-*) pre=true ;; esac
+          gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$TAG" -f name="HEM SSH agent $TAG" \
+            -F draft=true -F prerelease=$pre > /dev/null
+          echo "draft created for $TAG (pre-release: $pre)"
+
+  # Every platform, both architectures, tested and bundled (build.yml): the
+  # artifacts hem-ssh-agent-gui and hem-ssh-agent-cli, every platform in each.
+  build:
+    name: build
+    uses: ./.github/workflows/build.yml
+    with:
+      package: true
+
+  # Signing, in a job of its own and behind a person (encedo-wg-hsm's
+  # release.yml has the full reasoning). There is no key in this repository:
+  # the job asks GitHub for an OIDC token, Azure exchanges it for the right to
+  # use the certificate, and the federated credential accepts that token only
+  # when its subject is repo:encedo/hem-ssh-agent:environment:release. The
+  # environment waits for a reviewer, so the reviewer approves exactly one
+  # thing, the signing.
+  #
+  # Switched on by the repository variable AZURE_CLIENT_ID: without it the job
+  # is skipped and the release carries the Windows bundles marked -unsigned
+  # (encedo-chat's rule: build unsigned rather than fail). A pull request never
+  # reaches this - the condition names the two events that may.
+  #
+  # The exes inside every Windows zip are signed - the agent, its background
+  # twin and the window, in the full bundle and in the command line one - then
+  # each zip is made again around the signed copies. Both architectures on an
+  # x64 runner: a signature is over the bytes of a file, whatever machine type
+  # its header names.
+  sign:
+    name: Sign for Windows
+    needs: build
+    if: >-
+      needs.build.result == 'success' && vars.AZURE_CLIENT_ID != '' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.sign))
+    runs-on: windows-latest
+    # Part of the credential: the federated credential matches the OIDC
+    # subject character for character. Rename this, or the repository, and the
+    # login fails with AADSTS700213.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download the bundles (agent + window)
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-gui
+          path: in
+
+      - name: Download the bundles (command line)
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-cli
+          path: in
+
+      # Each Windows zip holds one folder named as the zip; unpacked side by
+      # side into work/, so one signing call covers every exe that ships.
+      - name: Unpack the Windows bundles
+        shell: pwsh
+        run: |
+          $zips = @(Get-ChildItem in -Filter '*-windows-*.zip')
+          if ($zips.Count -ne 4) { throw "expected 4 Windows zips, got $($zips.Count)" }
+          New-Item -ItemType Directory work | Out-Null
+          foreach ($z in $zips) { Expand-Archive $z.FullName -DestinationPath work }
+          Get-ChildItem work -Recurse -Filter *.exe | ForEach-Object { $_.FullName }
+
+      # Exact versions for the two actions that handle the credential. A client
+      # id and no secret is the OIDC flow: do not add a secret to this.
+      - name: Sign in to Azure
+        uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The timestamp is not decoration: an Artifact Signing certificate lives
+      # about three days, a timestamped signature outlives it.
+      - name: Sign the executables
+        uses: Azure/artifact-signing-action@v2.0.0
+        with:
+          endpoint: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.TRUSTED_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\work
+          files-folder-filter: exe
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # With the tool a Windows machine would use: the chain has to reach a
+      # trusted root, and every exe has to carry a timestamp.
+      - name: Every signature must verify and carry a timestamp
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "no signtool.exe in the Windows Kits on this runner" }
+          $files = @(Get-ChildItem work -Recurse -Filter *.exe)
+          $bad = 0
+          foreach ($f in $files) {
+            $out = & $signtool.FullName verify /pa /v $f.FullName 2>&1 | Out-String
+            $out
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "$($f.FullName): the signature does not verify"; $bad++
+            } elseif ($out -notmatch 'The signature is timestamped') {
+              Write-Error "$($f.FullName): signed but not timestamped"; $bad++
+            }
+          }
+          "$($files.Count) files verified, $bad bad"
+          if ($bad) { exit 1 }
+
+      # The zips again, as build.sh makes them (one folder each), now around
+      # the signed exes.
+      - name: Zip the signed bundles
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory signed | Out-Null
+          foreach ($d in Get-ChildItem work -Directory) {
+            Compress-Archive -Path $d.FullName -DestinationPath "signed\$($d.Name).zip"
+          }
+          Get-ChildItem signed
+
+      - name: Upload the signed bundles
+        uses: actions/upload-artifact@v7
+        with:
+          name: hem-ssh-agent-windows-signed
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The release's files, into the draft. Runs when signing was skipped (no
+  # Azure variables) but not when it failed: a red signing leaves the draft
+  # empty rather than shipping unsigned files a person did not ask for.
+  publish:
+    name: attach to the draft
+    needs: [draft, build, sign]
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.draft.result == 'success' && needs.build.result == 'success' &&
+      (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SIGNED: ${{ needs.sign.result == 'success' }}
+    steps:
+      - name: Download the bundles (agent + window)
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-gui
+          path: in
+
+      - name: Download the bundles (command line)
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-cli
+          path: in
+
+      # Apart from in/: the same names as the unsigned zips.
+      - name: Download the signed Windows bundles
+        if: needs.sign.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-windows-signed
+          path: signed
+
+      # Linux and macOS go out as built (macOS signing comes later, see
+      # docs/RELEASING.md); Windows signed, or marked -unsigned when the
+      # Azure variables are not set yet.
+      - name: Attach
+        run: |
+          set -euo pipefail
+          mkdir out
+          for f in in/*-linux-*.tar.gz in/*-macos-*.zip in/*-macos-*.tar.gz; do
+            [ -f "$f" ] && cp "$f" out/
+          done
+          for f in in/*-windows-*.zip; do
+            [ -f "$f" ] || continue
+            b=$(basename "$f" .zip)
+            if [ "$SIGNED" = true ]; then
+              cp "signed/$b.zip" "out/$b.zip"
+            else
+              cp "$f" "out/$b-unsigned.zip"
+            fi
+          done
+          ls -l out
+          n=$(ls out | wc -l)
+          [ "$n" -eq 12 ] || { echo "expected 12 files in the release, got $n" >&2; exit 1; }
+          ( cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS )
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber --repo "$GITHUB_REPOSITORY"
+          echo "attached to the draft for $GITHUB_REF_NAME - publish it by hand"
