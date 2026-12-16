@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 	"golang.org/x/crypto/ssh"
@@ -112,7 +113,7 @@ func (k *keySession) close() {
 // token: with the password when one was typed, otherwise approved on the
 // phone. Check-in first: it sets the HEM clock - required for the phone (the
 // broker is needed anyway), tried with the password (an air gap).
-func (k *keySession) token(ctx context.Context, scopes []string) (string, error) {
+func (k *keySession) token(ctx context.Context, scopes []string, what string) (string, error) {
 	err := k.c.Checkin(ctx)
 	switch {
 	case len(k.pass) > 0:
@@ -127,7 +128,7 @@ func (k *keySession) token(ctx context.Context, scopes []string) (string, error)
 	if k.wait != nil {
 		defer k.wait(cancel)()
 	}
-	tok, err := k.c.AuthRemoteScopes(ask, scopes, hem.RemoteOpts{PollTimeout: phoneTimeout})
+	tok, err := k.c.AuthRemoteScopes(ask, scopes, hem.RemoteOpts{PollTimeout: phoneTimeout, Note: phoneNote(what)})
 	if err != nil && ask.Err() != nil && ctx.Err() == nil {
 		return "", errCancelled // the person's Cancel, not the caller's deadline
 	}
@@ -152,7 +153,7 @@ func (k *keySession) search(ctx context.Context) ([]hemKey, error) {
 		entries, err := k.c.SearchKeysAll(ctx, tok, []byte(kind.prefix), opts)
 		var he *hem.HemError
 		if tok == "" && errors.As(err, &he) && (he.Status == 401 || he.Status == 403) {
-			if tok, err = k.token(ctx, []string{"keymgmt:search"}); err != nil {
+			if tok, err = k.token(ctx, []string{"keymgmt:search"}, "list SSH keys"); err != nil {
 				return nil, err
 			}
 			opts.ReturnPubkey = true
@@ -283,7 +284,7 @@ func (k *keySession) complete(ctx context.Context, keys []hemKey) (string, error
 	if len(scopes) == 0 {
 		return "", nil
 	}
-	tok, err := k.token(ctx, scopes)
+	tok, err := k.token(ctx, scopes, "use SSH keys")
 	if err != nil {
 		return "", err
 	}
@@ -326,7 +327,7 @@ func (k *keySession) pubKey(ctx context.Context, tok, kid string, size int) ([]b
 // works: the ML-DSA-44 key names its half.
 func (k *keySession) create(ctx context.Context, label, addr string, pqc bool) (hemKey, error) {
 	if !pqc {
-		tok, err := k.token(ctx, []string{"keymgmt:gen"})
+		tok, err := k.token(ctx, []string{"keymgmt:gen"}, "new key · "+label)
 		if err != nil {
 			return hemKey{}, err
 		}
@@ -336,7 +337,7 @@ func (k *keySession) create(ctx context.Context, label, addr string, pqc bool) (
 		}
 		return hemKey{KID: strings.ToLower(kid), Label: label, Addr: addr}, nil
 	}
-	tok, err := k.token(ctx, []string{"keymgmt:gen", "keymgmt:upd"})
+	tok, err := k.token(ctx, []string{"keymgmt:gen", "keymgmt:upd"}, "new post-quantum key · "+label)
 	if err != nil {
 		return hemKey{}, err
 	}
@@ -361,7 +362,7 @@ func (k *keySession) create(ctx context.Context, label, addr string, pqc bool) (
 // a keymgmt:upd token; a pair's half takes the new label too (as Encedo
 // Manager lists it - not needed for signing, so only logged when refused).
 func (k *keySession) update(ctx context.Context, key hemKey, label, addr string) error {
-	tok, err := k.token(ctx, []string{"keymgmt:upd"})
+	tok, err := k.token(ctx, []string{"keymgmt:upd"}, "edit key · "+key.Label)
 	if err != nil {
 		return err
 	}
@@ -383,7 +384,7 @@ func (k *keySession) update(ctx context.Context, key hemKey, label, addr string)
 // remove deletes a key from the HEM, a pair's ML-DSA-44 key first (a half
 // left alone is no SSH key), with a keymgmt:del token.
 func (k *keySession) remove(ctx context.Context, key hemKey) error {
-	tok, err := k.token(ctx, []string{"keymgmt:del"})
+	tok, err := k.token(ctx, []string{"keymgmt:del"}, "delete key · "+key.Label)
 	if err != nil {
 		return err
 	}
@@ -393,6 +394,21 @@ func (k *keySession) remove(ctx context.Context, key hemKey) error {
 		}
 	}
 	return nil
+}
+
+// phoneNote: what the phone shows with the window's request - who asks,
+// what for, from which computer (owner, 2026-12-16; the agent's notes are
+// alike, src/note.rs) - cut to the 128 bytes the HEM takes, on a character.
+func phoneNote(what string) string {
+	n := "SSH Agent · " + oneLine(what)
+	if h, err := os.Hostname(); err == nil && h != "" {
+		n += " · " + strings.TrimSuffix(h, ".local")
+	}
+	for len(n) > 128 {
+		_, size := utf8.DecodeLastRuneInString(n)
+		n = n[:len(n)-size]
+	}
+	return n
 }
 
 // errNoLinkBack: the pair is made and works; its half does not name it.

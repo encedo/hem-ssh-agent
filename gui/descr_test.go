@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -171,5 +172,16 @@ func TestServedComposite(t *testing.T) {
 	hk, ok := servedKey(KeyInfo{Kid: tKid, Kid2: tKid2, Comment: "pq", Public: line})
 	if !ok || !hk.pqc() || !hk.read() || hk.KID2 != tKid2 {
 		t.Errorf("%+v %v", hk, ok)
+	}
+}
+
+func TestPhoneNote(t *testing.T) {
+	n := phoneNote("delete key · test3")
+	if !strings.HasPrefix(n, "SSH Agent · delete key · test3") {
+		t.Errorf("%q", n)
+	}
+	long := phoneNote(strings.Repeat("ż", 100))
+	if len(long) > 128 || !utf8.ValidString(long) {
+		t.Errorf("%d bytes, valid %v", len(long), utf8.ValidString(long))
 	}
 }

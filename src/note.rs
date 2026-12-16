@@ -11,14 +11,18 @@
 const NOTE_MAX: usize = 128;
 const SSH_MSG_USERAUTH_REQUEST: u8 = 50;
 
-/// `<what> · <key label> · <computer>`, cut to 128 bytes on a character boundary.
+/// What the phone shows first: who asks (owner, 2026-12-16).
+pub const FROM: &str = "SSH Agent";
+
+/// `SSH Agent · <what> · <key label> · <computer>`, cut to 128 bytes on a
+/// character boundary.
 pub fn note(data: &[u8], key_label: &str, computer: Option<&str>) -> String {
     let what = match (sshsig_namespace(data), userauth_user(data)) {
         (Some(ns), _) => format!("sign ({})", printable(ns)),
         (None, Some(user)) => format!("ssh login as {}", printable(user)),
         _ => "sign".to_owned(),
     };
-    let mut s = format!("{what} · {key_label}");
+    let mut s = format!("{FROM} · {what} · {key_label}");
     if let Some(c) = computer.filter(|c| !c.is_empty()) {
         s.push_str(" · ");
         s.push_str(c);
@@ -27,9 +31,9 @@ pub fn note(data: &[u8], key_label: &str, computer: Option<&str>) -> String {
 }
 
 /// The note of "Unlock by phone" (a token asked for before any sign):
-/// `unlock · hem-ssh-agent · <computer>`.
+/// `SSH Agent · unlock · <computer>`.
 pub fn unlock_note(computer: Option<&str>) -> String {
-    let mut s = "unlock · hem-ssh-agent".to_owned();
+    let mut s = format!("{FROM} · unlock");
     if let Some(c) = computer.filter(|c| !c.is_empty()) {
         s.push_str(" · ");
         s.push_str(&printable(c.as_bytes()));
@@ -95,7 +99,7 @@ mod tests {
         d.push(SSH_MSG_USERAUTH_REQUEST);
         d.extend(string(b"chris"));
         d.extend(string(b"ssh-connection"));
-        assert_eq!(note(&d, "work key", Some("PC1")), "ssh login as chris · work key · PC1");
+        assert_eq!(note(&d, "work key", Some("PC1")), "SSH Agent · ssh login as chris · work key · PC1");
     }
 
     #[test]
@@ -103,17 +107,17 @@ mod tests {
         let mut d = b"SSHSIG".to_vec();
         d.extend(string(b"git"));
         d.extend(string(b""));
-        assert_eq!(note(&d, "k", None), "sign (git) · k");
+        assert_eq!(note(&d, "k", None), "SSH Agent · sign (git) · k");
     }
 
     #[test]
     fn other_and_limits() {
-        assert_eq!(note(b"\x00\x01", "k", None), "sign · k");
+        assert_eq!(note(b"\x00\x01", "k", None), "SSH Agent · sign · k");
         let n = note(b"", &"ż".repeat(100), Some("PC"));
-        assert!(n.len() <= NOTE_MAX && n.starts_with("sign · ż"));
+        assert!(n.len() <= NOTE_MAX && n.starts_with("SSH Agent · sign · ż"));
         let mut d = string(&[1; 4]);
         d.push(SSH_MSG_USERAUTH_REQUEST);
         d.extend(string(b"a\nb"));
-        assert_eq!(note(&d, "k", None), "ssh login as a?b · k");
+        assert_eq!(note(&d, "k", None), "SSH Agent · ssh login as a?b · k");
     }
 }
