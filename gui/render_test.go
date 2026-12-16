@@ -97,4 +97,7 @@ func TestRenderPages(t *testing.T) {
 	u.last.State, u.last.Keys = "ready", []KeyInfo{{Kid: pq.KID, Kid2: pq.KID2, Comment: pq.Label, Public: func() string { l, _ := opensshLine(pq); return l }()}}
 	u.go2(pageStatus)
 	shot("status-pqc")
+	u.missing, u.checkedFor = map[string]bool{pq.KID: true}, servedSig(u.last)
+	u.renderWindow()
+	shot("status-missing")
 }

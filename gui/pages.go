@@ -76,10 +76,14 @@ type winState struct {
 	phonesAddr string
 	// sshUses: ssh -G names the agent for every host; sshKnown once asked.
 	sshUses, sshKnown bool
-	addr              *widget.Entry
-	keyName           *widget.Entry
-	keyAddr           *widget.Entry
-	keyPQC            *widget.Check
+	// missing: served keys the HEM no longer lists (sync.go), by kid;
+	// checkedFor: the HEM and keys that was asked for.
+	missing    map[string]bool
+	checkedFor string
+	addr       *widget.Entry
+	keyName    *widget.Entry
+	keyAddr    *widget.Entry
+	keyPQC     *widget.Check
 	// message: the outcome of the last action on this page; cleared when the
 	// page changes.
 	message string
@@ -197,6 +201,7 @@ func (u *ui) go2(p page) {
 	}
 	if p == pageStatus && p != u.page {
 		u.askSSH()
+		u.checkedFor = "" // asked again on each opening
 	}
 	u.page, u.message = p, ""
 	u.renderWindow()
@@ -543,7 +548,9 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 		body.Add(muted(host(s.URL)))
 	}
 	if seen && len(s.Keys) > 0 {
+		u.checkKeys(s)
 		keys := container.NewVBox()
+		missing := 0
 		for _, k := range s.Keys {
 			var copy fyne.CanvasObject
 			if hk, ok := servedKey(k); ok {
@@ -553,9 +560,23 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 			if k.Kid2 != "" {
 				name += "  (post-quantum)"
 			}
-			keys.Add(container.NewBorder(nil, nil, nil, copy, widget.NewLabel(name)))
+			label := widget.NewLabel(name)
+			if u.missing[strings.ToLower(k.Kid)] {
+				missing++
+				label.SetText(name + " - not in the HEM")
+				label.Importance = widget.DangerImportance
+				copy = nil
+			}
+			keys.Add(container.NewBorder(nil, nil, nil, copy, label))
 		}
 		body.Add(widget.NewCard("", "", keys))
+		if missing > 0 && canChoose(s) {
+			rm := widget.NewButtonWithIcon("Remove missing", theme.DeleteIcon(), u.onRemoveMissing)
+			if u.busy {
+				rm.Disable()
+			}
+			body.Add(container.NewBorder(nil, nil, nil, rm, muted("Gone from the HEM.")))
+		}
 		if h := u.sshHint(); h != nil {
 			body.Add(h)
 		}
