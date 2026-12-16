@@ -467,43 +467,21 @@ func (u *ui) buttons(lead fyne.CanvasObject, bs ...fyne.CanvasObject) fyne.Canva
 	right := container.NewHBox(bs...)
 	var msg fyne.CanvasObject
 	if u.message != "" {
-		// The window has one size: the room beside the buttons is known
-		// before the layout, so is the height the message wraps to.
-		room := float32(winW) - 2*margin - 2*theme.Padding() - right.MinSize().Width - theme.Padding()
-		if lead != nil {
-			room -= lead.MinSize().Width + theme.Padding()
-		}
-		msg = messageBox(u.message, room, 3)
+		// One line (owner, 2026-12-16): the footer keeps its height and the
+		// buttons theirs; a longer message ends in an ellipsis.
+		l := widget.NewLabel(u.message)
+		l.Truncation = fyne.TextTruncateEllipsis
+		msg = l
 	}
-	return container.NewBorder(nil, nil, lead, right, msg)
+	return container.NewBorder(nil, nil, centerV(lead), centerV(right), msg)
 }
 
-// messageBox: text wrapped to the given width, as tall as it needs but no
-// more than most lines - a longer one scrolls.
-func messageBox(text string, width float32, most int) fyne.CanvasObject {
-	l := widget.NewLabel(text)
-	l.Wrapping = fyne.TextWrapWord
-	inner := theme.InnerPadding()
-	size, style := theme.TextSize(), fyne.TextStyle{}
-	lineH := fyne.MeasureText("Mg", size, style).Height
-	// Words wrap whole: count the lines word by word, as the label does.
-	lines, cur := 1, float32(0)
-	space := fyne.MeasureText(" ", size, style).Width
-	for _, w := range strings.Fields(text) {
-		ww := fyne.MeasureText(w, size, style).Width
-		switch {
-		case cur == 0:
-			cur = ww
-		case cur+space+ww <= width-2*inner:
-			cur += space + ww
-		default:
-			lines, cur = lines+1, ww
-		}
+// centerV: o at its own height, in the middle of the row.
+func centerV(o fyne.CanvasObject) fyne.CanvasObject {
+	if o == nil {
+		return nil
 	}
-	lines = min(lines, most)
-	box := container.NewVScroll(l)
-	box.SetMinSize(fyne.NewSize(0, float32(lines)*lineH+2*inner))
-	return box
+	return container.NewVBox(layout.NewSpacer(), o, layout.NewSpacer())
 }
 
 // steps: the setup's progress (n of 3), nil outside the setup.
@@ -1095,7 +1073,7 @@ func (u *ui) search() {
 				})
 				return
 			case errors.Is(err, errNoSSHKeys):
-				u.hemKeys, u.message = []hemKey{}, "The HEM has no SSH keys yet - make one with New SSH key."
+				u.hemKeys, u.message = []hemKey{}, "No SSH keys in the HEM yet."
 			case err != nil:
 				u.message = "Keys not listed: " + keysError(err)
 			default:
