@@ -11,7 +11,6 @@ package main
 // and kept, so a redraw never loses what was typed.
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -19,9 +18,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"image/color"
 	"log"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -1268,8 +1265,7 @@ func (u *ui) copyMenu(k hemKey, with func(func(hemKey))) *widget.Button {
 		}
 		items = append(items,
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("Save as .pub file...", func() { with(u.savePub) }),
-			fyne.NewMenuItem("Add to ~/.ssh/authorized_keys", func() { with(u.addAuthorized) }))
+			fyne.NewMenuItem("Save as .pub file...", func() { with(u.savePub) }))
 		m := fyne.NewMenu("", items...)
 		widget.ShowPopUpMenuAtRelativePosition(m, u.win.Canvas(), fyne.NewPos(0, b.Size().Height), b)
 	})
@@ -1480,88 +1476,6 @@ func fileName(label string) string {
 		return "hem-ssh-key"
 	}
 	return f
-}
-
-// addAuthorized appends the key to ~/.ssh/authorized_keys (made 0700 / 0600
-// when missing) unless it is there already.
-// A post-quantum key goes in under both names: an sshd of OpenSSH 10.4 /
-// 10.5 knows only the old one, 10.6 the new one, and either skips the line
-// it does not know.
-func (u *ui) addAuthorized(k hemKey) {
-	line, err := opensshLine(k)
-	if err != nil {
-		u.say("No public key: " + err.Error())
-		return
-	}
-	lines := []string{line}
-	if k.pqc() {
-		old, err := opensshLineAs(k, true)
-		if err != nil {
-			u.say("No public key: " + err.Error())
-			return
-		}
-		lines = append(lines, old)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		u.say("No home directory.")
-		return
-	}
-	dir := filepath.Join(home, ".ssh")
-	path := filepath.Join(dir, "authorized_keys")
-	old, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		u.say("authorized_keys not read: " + err.Error())
-		return
-	}
-	var add []string
-	for _, line := range lines {
-		blob, there := strings.Fields(line)[1], false
-		for _, l := range strings.Split(string(old), "\n") {
-			if f := strings.Fields(l); slicesContains(f, blob) {
-				there = true
-				break
-			}
-		}
-		if !there {
-			add = append(add, line)
-		}
-	}
-	if len(add) == 0 {
-		u.say("Already in ~/.ssh/authorized_keys.")
-		return
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		u.say("Not added: " + err.Error())
-		return
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		u.say("Not added: " + err.Error())
-		return
-	}
-	defer f.Close()
-	var b bytes.Buffer
-	if len(old) > 0 && old[len(old)-1] != '\n' {
-		b.WriteByte('\n')
-	}
-	for _, line := range add {
-		b.WriteString(line + "\n")
-	}
-	if _, err := f.Write(b.Bytes()); err != nil {
-		u.say("Not added: " + err.Error())
-		return
-	}
-	u.say("Added to ~/.ssh/authorized_keys - this computer accepts the key for ssh logins.")
-}
-
-func slicesContains(fs []string, s string) bool {
-	for _, f := range fs {
-		if f == s {
-			return true
-		}
-	}
-	return false
 }
 
 // onUseKeys: the keys ticked, in the list's order, are read, written to
