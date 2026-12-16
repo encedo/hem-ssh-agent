@@ -595,15 +595,43 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 
 func (u *ui) unlockPage(s Status) fyne.CanvasObject {
 	body := vbox(muted(host(s.URL)), form(field("Password", u.pass, ""), field("Remember", u.keepNow, "")))
-	var lead fyne.CanvasObject
-	if canUnlockPhone(s) {
-		lead = link("Approve on phone instead", u.onUnlockPhone)
+	var phone func()
+	if canUnlockPhone(s) && u.phonePaired(s.URL) {
+		phone = u.onUnlockPhone
 	}
-	b := primary("Unlock", u.onUnlock)
+	return frame(body, u.approveButtons(func() { u.go2(pageStatus) }, "Unlock", u.onUnlock, phone))
+}
+
+// approveButtons: the footer of a page that asks for the password - Cancel,
+// then Approve by password and Approve by phone, both green, named alike
+// (owner, 2026-12-16); without the phone (none paired, or not this mode) one
+// button, named single.
+func (u *ui) approveButtons(cancel func(), single string, byPass, byPhone func()) fyne.CanvasObject {
+	bs := []fyne.CanvasObject{widget.NewButton("Cancel", cancel)}
+	if byPhone == nil {
+		bs = append(bs, primary(single, byPass))
+	} else {
+		bs = append(bs, primary("Approve by password", func() {
+			if u.pass.Text == "" { // never the phone in its place
+				u.say(humanError(errNoPassword))
+				return
+			}
+			byPass()
+		}), primary("Approve by phone", byPhone))
+	}
 	if u.busy {
-		b.Disable()
+		for _, b := range bs[1:] {
+			b.(*widget.Button).Disable()
+		}
 	}
-	return frame(body, u.buttons(lead, b))
+	return u.buttons(nil, bs...)
+}
+
+// phonePaired: a phone is known to be paired with the HEM at url (asked
+// once; the page is drawn again when the answer comes).
+func (u *ui) phonePaired(url string) bool {
+	u.askPhones(url)
+	return u.phonesAddr == url && u.phones == pairYes
 }
 
 func (u *ui) onUnlock() {
@@ -857,7 +885,7 @@ func (u *ui) askPhones(url string) {
 				return // another HEM since
 			}
 			u.phones = p
-			if u.page == pageSettings || u.page == pageNewKey {
+			if u.page == pageSettings || u.page == pageNewKey || u.page == pageUnlock || u.page == pageSignIn {
 				u.renderWindow()
 			}
 		})
@@ -1108,16 +1136,16 @@ func (u *ui) signInPage(s Status) fyne.CanvasObject {
 	body := vbox(u.steps(2), heading("Sign in to the HEM"),
 		muted("To list its SSH keys and read their public keys - "+host(u.ksAddr)),
 		form(field("Password", u.pass, "")))
-	var lead fyne.CanvasObject
-	if u.ks != nil && u.ks.phone {
-		lead = link("Approve on phone instead", func() {
+	var phone func()
+	if u.ks != nil && u.ks.phone && u.phonePaired(u.ksAddr) {
+		phone = func() {
 			if f := u.afterSignIn; f != nil {
 				u.afterSignIn = nil
 				f(nil)
 			}
-		})
+		}
 	}
-	return frame(body, u.buttons(lead, widget.NewButton("Cancel", u.cancelKeys), primary("Sign in", u.onSignIn)))
+	return frame(body, u.approveButtons(u.cancelKeys, "Sign in", u.onSignIn, phone))
 }
 
 func (u *ui) onSignIn() {
@@ -1589,40 +1617,18 @@ func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
 		field("Type", u.keyType, ""),
 		field("Address", u.keyAddr, "Optional, [login@]host[:port]. Readable without a login."),
 	}
-	bs := []fyne.CanvasObject{widget.NewButton("Cancel", func() {
+	cancel := func() {
 		u.page, u.message = pageKeys, ""
 		u.renderWindow()
-	})}
-	needPass := u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s)
-	if needPass {
+	}
+	var phone func()
+	if u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s) {
 		items = append(items, [2]fyne.CanvasObject{layout.NewSpacer(), gap(theme.Padding() * 3)}, field("Password", u.pass, ""))
-		u.askPhones(u.ksAddr)
-		if u.ks.phone && u.phonesAddr == u.ksAddr && u.phones == pairYes {
-			// Two ways to approve, named alike (owner, 2026-12-16); the
-			// password one never falls back to the phone.
-			byPass := primary("Approve by password", func() {
-				if u.pass.Text == "" {
-					u.say(humanError(errNoPassword))
-					return
-				}
-				u.onCreateKey()
-			})
-			phone := primary("Approve by phone", func() { u.createKey(nil) })
-			if u.busy {
-				byPass.Disable()
-				phone.Disable()
-			}
-			bs = append(bs, byPass, phone)
-			body := vbox(heading("New SSH key"), form(items...))
-			return frame(body, u.buttons(nil, bs...))
+		if u.ks.phone && u.phonePaired(u.ksAddr) {
+			phone = func() { u.createKey(nil) }
 		}
 	}
-	body := vbox(heading("New SSH key"), form(items...))
-	b := primary("Create key", u.onCreateKey)
-	if u.busy {
-		b.Disable()
-	}
-	return frame(body, u.buttons(nil, append(bs, b)...))
+	return frame(vbox(heading("New SSH key"), form(items...)), u.approveButtons(cancel, "Create key", u.onCreateKey, phone))
 }
 
 func (u *ui) onCreateKey() {

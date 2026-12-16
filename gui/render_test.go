@@ -94,6 +94,11 @@ func TestRenderPages(t *testing.T) {
 	u.page = pageNewKey
 	u.renderWindow()
 	shot("new-key")
+	u.last.State, u.last.ExpiresAt = "locked", 0
+	u.phones, u.phonesAddr = pairYes, u.last.URL
+	u.go2(pageUnlock)
+	shot("unlock")
+	u.page = pageNewKey
 	u.message = "Key not made: the HEM does not allow this with that login."
 	u.renderWindow()
 	shot("new-key-message")
