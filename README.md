@@ -1,103 +1,156 @@
 # hem-ssh-agent
 
-An SSH agent whose keys live in an [Encedo HEM](https://encedo.com). Use a
-non-exportable Ed25519 key for `ssh`, `git` over SSH and git commit signing,
-with your usual clients: OpenSSH, Git, PuTTY / plink (Pageant).
+**Your SSH keys never touch your disk. Not once.**
+**Post-quantum SSH today, with the OpenSSH you already run.**
 
-Status: experiment; works on Windows and macOS (Ed25519): password unlock
-through `ssh-add -X` or the tray window, or approval on the phone
-(encedo-authenticator, biometrics). Linux: being tested.
-See [docs/DESIGN.md](docs/DESIGN.md).
+An SSH agent whose private keys are born inside an [Encedo HEM](https://encedo.com)
+hardware module and never leave it. Not to the disk, not to RAM, not to a
+backup. `ssh`, `git` and PuTTY use them exactly as they use any other agent.
+Each signature is made inside the device, after your phone or your HEM password
+says yes.
+
+- **Hardware-held keys.** Keys are generated in the HEM and are
+  non-exportable. Malware on your laptop can't copy them, and a stolen disk
+  holds no keys.
+- **Post-quantum, hybrid.** `ssh-mldsa44-ed25519` keys pair ML-DSA-44
+  (FIPS 204) with Ed25519, both inside the HEM. OpenSSH accepts the login only
+  when both signatures verify, so an attacker has to break both. Works with
+  OpenSSH 10.4 and later, and serves both the 10.4/10.5 name and the 10.6 one.
+- **Approve on your phone.** Encedo Authenticator shows what is being signed,
+  for example *SSH Agent · ssh login as chris · laptop · Macmini*, and asks for
+  your fingerprint. Or unlock with the HEM password for a while.
+- **Nothing new to learn.** OpenSSH, `git` commit signing, PuTTY / plink /
+  WinSCP (Pageant) work unchanged, on Linux, macOS and Windows (amd64 and
+  arm64).
+- **No key material in config files.** The agent's files hold the HEM address,
+  key ids and public keys only.
+
+Status: early (0.1). Ed25519 and post-quantum keys work end to end against
+OpenSSH 10.5 and 10.6. Linux packaging is being tested. Design:
+[docs/DESIGN.md](docs/DESIGN.md); post-quantum analysis (Polish):
+[docs/ANALIZA-PQC.md](docs/ANALIZA-PQC.md).
 
 ## Install
 
-Bundles are built per platform by `gui/<platform>/build.sh` - and by GitHub
-Actions on every push for Linux, macOS and Windows, each amd64 and arm64
-(`.github/workflows`, kept 7 days): the artifact `hem-ssh-agent-gui` holds
-`hem-ssh-agent-<version>-<os>-<arch>` (the agent, the tray window,
-installers), `hem-ssh-agent-cli` holds `hem-ssh-agent-cli-...` (the command
-line alone). Unsigned for now. Each installs for the current user, no
-administrator / root, and starts the window at logon - the window starts
-the agent:
+Releases ([docs/RELEASING.md](docs/RELEASING.md)) carry, for Linux, macOS and
+Windows on amd64 and arm64:
 
-- Windows: `install.ps1` (`%LOCALAPPDATA%\Programs\hem-ssh-agent`, Start
-  menu, Run key); `uninstall.ps1`.
-- Linux: `install.sh` (`~/.local`, menu entry, XDG autostart); `uninstall.sh`.
-- macOS: `install.sh` (`~/Applications`, LaunchAgent); `uninstall.sh`.
+- `hem-ssh-agent-<version>-<os>-<arch>`: the agent, the window and an
+  installer (`.tar.gz`, `.zip`);
+- `hem-ssh-agent_<version>_<arch>.deb` for Debian and Ubuntu;
+- `hem-ssh-agent-cli-...`: the command line alone.
 
-The configuration (below) is made first; the installers never write it.
+Each push also builds them as GitHub Actions artifacts (kept 7 days). Windows
+release builds are code-signed; macOS builds are not signed yet. The installers
+work for the current user, with no administrator or root rights, and start the
+window at logon. The window starts the agent.
 
-The tray window shows the agent's state and the phone's requests; in
-password mode *Unlock...* logs in to the HEM and hands the agent a token.
-*Remember the password until Lock* (off by default) keeps a session secret
-made from it in the window (a HEM restart ends it), which then renews the
-token by itself; off, unlock again when the token expires.
+- **Windows:** `install.ps1` (`%LOCALAPPDATA%\Programs\hem-ssh-agent`, Start
+  menu, start at logon); `uninstall.ps1`.
+- **Linux:** `install.sh` from the `.tar.gz` (`~/.local`, menu entry, start
+  at logon); `uninstall.sh`. Or `sudo apt install ./hem-ssh-agent_*.deb`:
+  everybody gets the programs and the menu entry, and nothing starts at logon.
+- **macOS:** `install.sh` (`~/Applications`, LaunchAgent); `uninstall.sh`.
 
-Built on [hem-sdk-rust](https://github.com/encedo/hem-sdk-rust).
+## Use it
 
-## Try it
+Open the window and give it the HEM's address. Then open **Keys...**:
+
+- **New SSH key...** makes a key inside the HEM. The type is `ssh-ed25519` or
+  `ssh-mldsa44-ed25519` (post-quantum). The address field is optional
+  (`login@host:port`).
+- Tick the keys ssh and git may use, then **Use**.
+- Each key's menu copies the public key (for `authorized_keys`, GitHub or a
+  server), the git `allowed_signers` line, the fingerprint or the ssh command,
+  and saves the key to `~/.ssh`. It also edits the key's label and address, or
+  deletes the key.
+
+The status page shows the line ssh needs if it is not yet pointed at the agent:
+`IdentityAgent ~/.hem-ssh-agent/hem-ssh-agent.sock` in `~/.ssh/config`
+(Linux, macOS). On Windows the agent answers on the OpenSSH pipe.
+
+How the HEM approves is set in **Settings**:
+
+- **Phone**: every new token is approved in Encedo Authenticator.
+- **Password**: unlock with the HEM password.
+- **Phone, or the password**: the phone first, the password when the phone is
+  not at hand.
+
+A token signs for its lifetime. **Remember** keeps the password-derived session
+in the window, which renews the token until **Lock**.
+
+### Post-quantum keys
+
+A post-quantum key is two HEM keys: an ML-DSA-44 key and an Ed25519 key of its
+own. Both sign every login (OpenSSH's `ssh-mldsa-eddsa.c`). Copy its public key
+under the name your server's OpenSSH knows:
+
+- OpenSSH 10.6 and later: `ssh-mldsa44-ed25519`;
+- OpenSSH 10.4 and 10.5: `ssh-mldsa44-ed25519@openssh.com`. On 10.4 and 10.5,
+  also add `PubkeyAcceptedAlgorithms +ssh-mldsa44-ed25519@openssh.com` on both
+  ends.
+
+The agent serves the key under both names, and each client picks the one it
+knows. Older OpenSSH (Ubuntu 26.04 ships 10.2) skips post-quantum keys and uses
+the Ed25519 ones.
+
+### The HEM's SSH keys
+
+The window finds them by their description:
+
+| Key | Description |
+|---|---|
+| Ed25519 | `ETSSSH:<label>[,<login@host:port>]` |
+| post-quantum, ML-DSA-44 | `ETSSSH/<kid of its Ed25519 half>:<label>[,<address>]` |
+| its Ed25519 half | `ETSSSHsub:<kid of the ML-DSA-44 key>` |
+
+The HEM lists descriptions without a login, so an address there is visible to
+anyone who can reach the HEM.
+
+## Command line
 
 ```bash
 git clone --recurse-submodules https://github.com/encedo/hem-ssh-agent
 cd hem-ssh-agent && cargo build --release
 
-hem-ssh-agent keys   --url https://my.ence.do            # SSH keys (Ed25519, descr ETSSSH...): kid + label
-hem-ssh-agent pubkey --url https://my.ence.do --kid <kid> # line for config / authorized_keys / GitHub
+hem-ssh-agent keys   --url https://my.ence.do                 # the HEM's SSH keys
+hem-ssh-agent pubkey --url https://my.ence.do --kid <kid>      # an Ed25519 key's line
+hem-ssh-agent pubkey --url https://my.ence.do --kid <kid> --kid2 <kid2>   # a post-quantum key's
+hem-ssh-agent run                                              # serve (the window does this)
 ```
 
-`config.toml` in `%APPDATA%\hem-ssh-agent\` (Windows) or
-`~/.config/hem-ssh-agent/` (Linux, macOS):
+`config.toml` is optional. It lives in `%APPDATA%\hem-ssh-agent\` (Windows) or
+`~/.config/hem-ssh-agent/` (Linux, macOS), and whatever it names wins over the
+window's choice (`chosen.toml` beside it):
 
 ```toml
-url  = "https://my.ence.do"   # https:// only: plain http is refused
-auth = "remote"        # "password": unlock with `ssh-add -X`; "remote": approve on the phone;
-                       # "remote+password": the phone first, the password when it is not at hand
-                       # (Use password in the tray menu while the phone is asked, or ssh-add -X)
+url  = "https://my.ence.do"   # https:// only
+auth = "remote"        # "password" | "remote" | "remote+password"
 uv   = "bio"           # remote: "bio" | "pin" | "none"
-ttl  = 300             # password: token lifetime, seconds
+ttl  = 300             # token lifetime, seconds
 approve_timeout = 90   # remote: seconds to wait for the phone
-pageant = false        # Windows: also serve PuTTY / plink / WinSCP (off while a Pageant runs)
+pageant = false        # Windows: also answer as Pageant (only while none runs)
 
-[[key]]
+[[key]]                # Ed25519
 kid    = "<kid>"
-pubkey = "ssh-ed25519 AAAA... label"   # the pubkey output
+pubkey = "ssh-ed25519 AAAA... label"
+
+[[key]]                # post-quantum: the ML-DSA-44 key and its Ed25519 half
+kid    = "<kid>"
+kid2   = "<kid2>"
+pubkey = "ssh-mldsa44-ed25519 AAAA... label"
 ```
 
-With the tray window, `url` and `[[key]]` may be left out: the window asks
-for the address and *Choose keys...* lists the HEM's SSH keys (Ed25519,
-description starting with `ETSSSH`) to pick from; the choice goes to
-`chosen.toml` beside `config.toml`. What `config.toml` names always wins.
-
-```bash
-hem-ssh-agent run      # password mode starts locked: ssh-add -X; ssh-add -x locks
-```
-
-Windows, start at logon without a console window (current user, no
-administrator rights; `hem-ssh-agentw.exe` must sit next to `hem-ssh-agent.exe`):
-the tray window `hem-ssh-agent-gui.exe` when it sits there too (it starts
-the agent), else the agent itself (`--no-gui`):
-
-```
-hem-ssh-agent install --start     # log: %LOCALAPPDATA%\hem-ssh-agent\agent.log
-hem-ssh-agent uninstall           # then: taskkill /IM hem-ssh-agent-gui.exe /IM hem-ssh-agentw.exe
-```
-
-PuTTY, plink, WinSCP, TortoiseGit: `pageant = true` makes the agent answer
-as Pageant too - only while no Pageant runs; it never displaces one.
-
-`run` listens on the Windows OpenSSH pipe (`\\.\pipe\openssh-ssh-agent`, for
-the current user only; stop the Windows `ssh-agent` service first) or, on
-Linux / macOS, on a socket it prints as `export SSH_AUTH_SOCK=...`.
-
-Windows with Git: use the system OpenSSH, not Git's bundled one:
+On Windows with Git, use the system OpenSSH rather than Git's bundled one:
 
 ```
 git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe
-# commit signing
 git config --global gpg.format ssh
 git config --global gpg.ssh.program C:/Windows/System32/OpenSSH/ssh-keygen.exe
-git config --global user.signingkey C:/path/to/key.pub   # the pubkey output
 ```
+
+Built on [hem-sdk-rust](https://github.com/encedo/hem-sdk-rust) (the agent) and
+[hem-sdk-go](https://github.com/encedo/hem-sdk-go) (the window).
 
 ## Licence
 

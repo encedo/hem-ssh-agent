@@ -31,11 +31,8 @@ icon="$here/icon.svg"
 
 # Started at logon, the agent reads this; without it it stops at once (as
 # install.ps1 on Windows, the configuration comes first).
-cfg="${XDG_CONFIG_HOME:-$HOME/.config}/hem-ssh-agent/config.toml"
-if [ "$autostart" = 1 ] && [ ! -f "$cfg" ]; then
-	echo "No configuration at $cfg - make one first (README.md), or install with --no-autostart." >&2
-	exit 1
-fi
+# No configuration needed first: the window asks for the HEM and its keys
+# (chosen.toml), as on macOS; a config.toml, when there, still wins.
 
 # A running copy of the window is replaced at the next start; the agent
 # keeps running from memory until it is stopped.
@@ -71,7 +68,8 @@ Point ssh at the agent - in ~/.ssh/config:
 or for every program (git signing too), in ~/.profile:
     export SSH_AUTH_SOCK=$sock/hem-ssh-agent.sock
 
-The configuration: ~/.config/hem-ssh-agent/config.toml (README.md).
+The window sets up the HEM and its keys; a configuration file is optional:
+~/.config/hem-ssh-agent/config.toml (README.md).
 Start now: $PREFIX/bin/hem-ssh-agent-gui &
 GNOME without a tray extension shows the window instead of a tray icon.
 EOF
