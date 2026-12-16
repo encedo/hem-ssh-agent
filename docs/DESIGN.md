@@ -211,8 +211,8 @@ for its SSH keys by description - without a token when the HEM allows it
 
 | Key | Description |
 |---|---|
-| classic, Ed25519 | `ETSSSH:<label>[,<address>]` |
-| post-quantum, ML-DSA-44 | `ETSSSH/<kid of the Ed25519 half>:<label>[,<address>]` |
+| classic, Ed25519 | `ETSSSH:<label>[,[<login>@]<host>[:<port>]]` |
+| post-quantum, ML-DSA-44 | `ETSSSH/<kid of the Ed25519 half>:<label>[,[<login>@]<host>[:<port>]]` |
 | its Ed25519 half | `ETSSSHsub:<kid of the ML-DSA-44 key>` |
 
 The seventh byte tells the kind. `<address>` is the optional rest of an ssh

@@ -100,8 +100,8 @@ The window finds them by their description:
 
 | Key | Description |
 |---|---|
-| Ed25519 | `ETSSSH:<label>[,<login@host:port>]` |
-| post-quantum, ML-DSA-44 | `ETSSSH/<kid of its Ed25519 half>:<label>[,<address>]` |
+| Ed25519 | `ETSSSH:<label>[,[<login>@]<host>[:<port>]]` |
+| post-quantum, ML-DSA-44 | `ETSSSH/<kid of its Ed25519 half>:<label>[,[<login>@]<host>[:<port>]]` |
 | its Ed25519 half | `ETSSSHsub:<kid of the ML-DSA-44 key>` |
 
 The HEM lists descriptions without a login, so an address there is visible to
