@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -28,7 +29,8 @@ func TestSavePubIn(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(dir, "laptop.pub")); string(got) != a+"\n" {
 		t.Error("overwritten")
 	}
-	if st, _ := os.Stat(dir); st.Mode().Perm() != 0o700 {
+	// Unix permissions; Windows has none of these bits (a directory is 0777).
+	if st, _ := os.Stat(dir); runtime.GOOS != "windows" && st.Mode().Perm() != 0o700 {
 		t.Errorf("~/.ssh made %v", st.Mode().Perm())
 	}
 }
