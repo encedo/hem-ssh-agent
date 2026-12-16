@@ -24,8 +24,8 @@ use std::thread::JoinHandle;
 
 use ssh_agent_lib::agent::Session;
 use ssh_agent_lib::error::AgentError;
-use ssh_agent_lib::proto::{Request, Response};
-use ssh_agent_lib::ssh_encoding::{Decode, Encode};
+use ssh_agent_lib::proto::{ProtoError, Request, Response};
+use ssh_agent_lib::ssh_encoding::{Decode, Decoder, Encode};
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows_sys::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
@@ -280,7 +280,9 @@ unsafe fn copydata(cds: *const COPYDATASTRUCT) -> Result<(), String> {
 
 /// The agent's answer to one message, as ssh-agent-lib's socket loop gives it.
 fn answer(ctx: &Ctx, request: &[u8]) -> Vec<u8> {
-    let response = match Request::decode(&mut &request[..]) {
+    // ssh-encoding 0.4: a Decoder over the bytes (it bounds the length).
+    let decoded = Decoder::from_bytes(request).map_err(ProtoError::from).and_then(|mut d| Request::decode(&mut d));
+    let response = match decoded {
         Ok(req) => {
             let mut session = ctx.agent.clone();
             match ctx.rt.block_on(session.handle(req)) {
