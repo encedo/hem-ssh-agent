@@ -445,7 +445,8 @@ func form(fields ...[2]fyne.CanvasObject) fyne.CanvasObject {
 func field(label string, in fyne.CanvasObject, hint string) [2]fyne.CanvasObject {
 	l := container.NewVBox(bold(label))
 	if hint == "" {
-		return [2]fyne.CanvasObject{l, in}
+		// Some room under it, as a hint gives: the rows do not run together.
+		return [2]fyne.CanvasObject{l, container.New(layout.NewCustomPaddedVBoxLayout(0), in, gap(theme.Padding()*2))}
 	}
 	h := widget.NewLabel(hint)
 	h.Wrapping = fyne.TextWrapWord
