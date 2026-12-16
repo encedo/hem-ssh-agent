@@ -665,7 +665,9 @@ impl HemAgent {
         let mut wake = self.wake.subscribe();
         {
             let mut st = self.state.lock().await;
-            st.pending = Some(Pending { note: note.clone(), since: now(), password: false });
+            let since = now();
+            let until = since.saturating_add(i64::try_from(timeout.as_secs()).unwrap_or(i64::MAX));
+            st.pending = Some(Pending { note: note.clone(), since, until, password: false });
             self.publish(&st);
         }
         let mut phone = Box::pin(async {

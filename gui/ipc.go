@@ -96,6 +96,8 @@ type KeyInfo struct {
 type Pending struct {
 	Note  string `json:"note"`
 	Since int64  `json:"since"`
+	// Until: when the phone stops being asked, unix seconds (0: not said).
+	Until int64 `json:"until,omitempty"`
 	// Use password was chosen: the phone is no longer asked, the sign waits
 	// for this window's token.
 	Password bool `json:"password,omitempty"`

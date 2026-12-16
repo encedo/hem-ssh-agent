@@ -20,7 +20,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/BurntSushi/toml"
 	"golang.org/x/crypto/ssh"
@@ -95,6 +94,9 @@ type keySession struct {
 	c     *hem.Client
 	pass  []byte
 	phone bool // the phone may approve (a remote mode)
+	// wait: shown while the phone is asked (phonewait.go), its cancel ends
+	// the ask; the returned func closes it. nil: nothing shown.
+	wait func(cancel func()) func()
 }
 
 func newKeySession(url string, pass []byte, phone bool) *keySession {
@@ -119,7 +121,16 @@ func (k *keySession) token(ctx context.Context, scopes []string) (string, error)
 	case err != nil:
 		return "", err
 	}
-	return k.c.AuthRemoteScopes(ctx, scopes, hem.RemoteOpts{PollTimeout: 90 * time.Second})
+	ask, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if k.wait != nil {
+		defer k.wait(cancel)()
+	}
+	tok, err := k.c.AuthRemoteScopes(ask, scopes, hem.RemoteOpts{PollTimeout: phoneTimeout})
+	if err != nil && ask.Err() != nil && ctx.Err() == nil {
+		return "", errCancelled // the person's Cancel, not the caller's deadline
+	}
+	return tok, err
 }
 
 // search finds the HEM's SSH keys: the classic ones (descrClassic, Ed25519)

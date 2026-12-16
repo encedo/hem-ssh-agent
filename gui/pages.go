@@ -80,10 +80,14 @@ type winState struct {
 	// checkedFor: the HEM and keys that was asked for.
 	missing    map[string]bool
 	checkedFor string
-	addr       *widget.Entry
-	keyName    *widget.Entry
-	keyAddr    *widget.Entry
-	keyType    *widget.Select // the OpenSSH key type of a new key
+	// agentWait: the modal while the agent asks the phone (phonewait.go);
+	// waitDismissed: the pending (its since) the person closed it for.
+	agentWait     *phoneWait
+	waitDismissed int64
+	addr          *widget.Entry
+	keyName       *widget.Entry
+	keyAddr       *widget.Entry
+	keyType       *widget.Select // the OpenSSH key type of a new key
 	// message: the outcome of the last action on this page; cleared when the
 	// page changes.
 	message string
@@ -353,6 +357,7 @@ func (u *ui) renderWindow() {
 		return
 	}
 	s, seen, _ := u.snapshot()
+	u.syncAgentWait(s, seen)
 	// Unlocked meanwhile (the phone, ssh-add -X): nothing left to unlock.
 	if u.page == pageUnlock && seen && !canUnlock(s) && !u.busy {
 		u.page = pageStatus
@@ -467,15 +472,21 @@ func gap(h float32) fyne.CanvasObject {
 // makes the page taller.
 func (u *ui) buttons(lead fyne.CanvasObject, bs ...fyne.CanvasObject) fyne.CanvasObject {
 	right := container.NewHBox(bs...)
-	var msg fyne.CanvasObject
-	if u.message != "" {
-		// One line (owner, 2026-12-16): the footer keeps its height and the
-		// buttons theirs; a longer message ends in an ellipsis.
-		l := widget.NewLabel(u.message)
-		l.Truncation = fyne.TextTruncateEllipsis
-		msg = l
+	if u.message == "" {
+		return container.NewBorder(nil, nil, centerV(lead), centerV(right), nil)
 	}
-	return container.NewBorder(nil, nil, centerV(lead), centerV(right), msg)
+	// One line (owner, 2026-12-16): beside the buttons when it fits there,
+	// otherwise a line of its own above them; longer still, an ellipsis.
+	l := widget.NewLabel(u.message)
+	l.Truncation = fyne.TextTruncateEllipsis
+	room := float32(winW) - 2*margin - 2*theme.Padding() - right.MinSize().Width - theme.Padding()
+	if lead != nil {
+		room -= lead.MinSize().Width + theme.Padding()
+	}
+	if fyne.MeasureText(u.message, theme.TextSize(), fyne.TextStyle{}).Width+2*theme.InnerPadding() <= room {
+		return container.NewBorder(nil, nil, centerV(lead), centerV(right), l)
+	}
+	return container.NewVBox(l, container.NewBorder(nil, nil, centerV(lead), centerV(right), nil))
 }
 
 // centerV: o at its own height, in the middle of the row.
@@ -1044,6 +1055,7 @@ func (u *ui) openKeys(addr string, setup bool) {
 		}
 	}
 	u.ks = newKeySession(addr, nil, s.Auth == "remote" || s.Auth == "remote+password")
+	u.ks.wait = u.windowPhoneWait
 	u.keepNow.SetSelected(keepLabel(u.savedKeepFor()))
 	u.page, u.message = pageKeys, ""
 	u.search()
@@ -1642,6 +1654,8 @@ func keysError(err error) string {
 		return "The HEM has no SSH keys for this agent."
 	case errors.Is(err, errPasswordNeeded):
 		return "The HEM wants a login - sign in with the HEM password."
+	case errors.Is(err, errCancelled):
+		return "Cancelled."
 	}
 	var he *hem.HemError
 	if errors.As(err, &he) && he.Status == 403 {

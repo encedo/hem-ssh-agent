@@ -231,10 +231,17 @@ pub struct Pending {
     pub note: String,
     /// Unix seconds.
     pub since: i64,
+    /// Until when the phone is asked, unix seconds: the window counts down.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub until: i64,
     /// "Use password" was chosen: the phone is no longer asked; the sign
     /// waits for the window's token.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub password: bool,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

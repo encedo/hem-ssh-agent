@@ -1,7 +1,10 @@
 package main
 
 import (
+	"time"
+
 	"bytes"
+	"fyne.io/fyne/v2/widget"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -91,6 +94,13 @@ func TestRenderPages(t *testing.T) {
 	u.page = pageNewKey
 	u.renderWindow()
 	shot("new-key")
+	u.message = "Key not made: the HEM does not allow this with that login."
+	u.renderWindow()
+	shot("new-key-message")
+	u.message = ""
+	w := u.showPhoneWait(time.Now().Add(83*time.Second), func() {}, widget.NewButton("Use password", nil))
+	shot("phone-wait")
+	u.hidePhoneWait(w)
 	u.created = &pq
 	u.page = pageCreated
 	u.renderWindow()
