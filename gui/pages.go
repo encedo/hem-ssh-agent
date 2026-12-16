@@ -725,23 +725,12 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 		rows = append(rows, field("Start at login", u.atLogin, "Opens this window and the agent when you log in."))
 	}
 	fields := form(rows...)
-	choose := widget.NewButton("Choose keys...", func() {
-		addr := strings.TrimRight(strings.TrimSpace(u.addr.Text), "/")
-		if !isHTTPS(addr) {
-			u.message = "The HEM address must start with https://"
-			u.renderWindow()
-			return
-		}
-		u.openKeys(addr, false)
-	})
-	if !canChoose(s) {
-		choose.Disable()
-	}
+	// The keys: Keys... on the status page; a new address opens them on Save.
 	test := widget.NewButton("Test phone", func() { u.go2(pageTestPhone) })
 	if s.URL == "" || u.phonesAddr != s.URL || u.phones != pairYes {
 		test.Disable() // no phone paired, or not known yet
 	}
-	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(choose, test, widget.NewButton("Show log", u.onLog)))
+	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(test, widget.NewButton("Show log", u.onLog)))
 	if s.KeysFixed || s.URLFixed || s.AuthFixed || s.TTLFixed {
 		body.Add(muted("Greyed out: named in the configuration file (" + agentConfigHint() + ")."))
 	}
