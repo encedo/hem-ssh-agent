@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"fyne.io/fyne/v2/canvas"
 	"image/color"
+	"io"
 	"log"
 	"os/exec"
 	"slices"
@@ -871,7 +872,7 @@ func (u *ui) onSaveSettings() {
 // askPhones asks the HEM at url whether a phone is paired with it; Settings
 // shows the answer under Approve with.
 func (u *ui) askPhones(url string) {
-	if url == "" || (url == u.phonesAddr && u.phones != pairUnknown) {
+	if u.control == "" || url == "" || (url == u.phonesAddr && u.phones != pairUnknown) { // no agent (tests): not asked
 		return
 	}
 	u.phones, u.phonesAddr = pairUnknown, url
@@ -1480,17 +1481,23 @@ func (u *ui) savePub(k hemKey) {
 			return
 		}
 		defer w.Close()
-		if _, err := w.Write([]byte(line + "\n")); err != nil {
-			u.say("Not saved: " + err.Error())
-			return
-		}
-		u.say("Saved as " + w.URI().Name() + ".")
+		u.writePub(w, line, w.URI().Name())
 	}, u.win)
 	d.SetFileName(fileName(k.Label) + ".pub")
 	// Shown first: Fyne's FileDialog.Resize before Show reads its dialog,
 	// still nil, and the window dies (fyne 2.8.0 dialog/file.go).
 	d.Show()
 	d.Resize(fyne.NewSize(winW-20, winH-20))
+}
+
+// writePub: what Save as .pub writes - the key line, as ssh-keygen reads
+// a .pub file.
+func (u *ui) writePub(w io.Writer, line, name string) {
+	if _, err := w.Write([]byte(line + "\n")); err != nil {
+		u.say("Not saved: " + err.Error())
+		return
+	}
+	u.say("Saved as " + name + ".")
 }
 
 func fileName(label string) string {
