@@ -217,9 +217,8 @@ for its SSH keys by description - without a token when the HEM allows it
 
 The seventh byte tells the kind. `<address>` is the optional rest of an ssh
 address, `[login@]host[:port]`; the label takes no comma. The address is
-readable without a login, like the whole description. Keys made before
-this (just `ETSSSH`) are classic ones without an address, so classic keys
-are searched by `ETSSSH` and the other two kinds filtered out. The window
+readable without a login, like the whole description: the person's choice,
+the window warns. Each kind is searched by its own prefix. The window
 makes a pair as: the half (`ETSSSHsub:`), the ML-DSA-44 key naming it, then
 the half's link back (`keymgmt:gen` + `keymgmt:upd`). The person picks keys
 for up to 8 HEM keys (a pair takes two), their public keys are read with one

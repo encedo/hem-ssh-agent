@@ -1667,7 +1667,7 @@ func keysError(err error) string {
 func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
 	items := [][2]fyne.CanvasObject{
 		field("Name", u.keyName, "Shown in the list and in ssh-add -l"),
-		field("Address", u.keyAddr, "[login@]host[:port] - kept in the HEM beside the key, readable without a login"),
+		field("Address", u.keyAddr, "[login@]host[:port], optional. Anyone who reaches the HEM can read it - no login needed."),
 	}
 	needPass := u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s)
 	if needPass {

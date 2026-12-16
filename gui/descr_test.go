@@ -39,9 +39,9 @@ func TestParseDescr(t *testing.T) {
 		"ETSSSH/" + strings.ToUpper(tKid2) + ":pq": {kind: '/', kid2: tKid2, label: "pq"},
 		"ETSSSHsub:" + tKid:                        {kind: 's', kid2: tKid},
 		"ETSSSH/short:pq":                          {},
-		"ETSSSHsub:":                               {},          // a half not linked back yet
-		"ETSSSH":                                   {kind: ':'}, // made before the kinds
-		"ETSSSH hem-ssh-agent choose-keys test":    {kind: ':'},
+		"ETSSSHsub:":                               {}, // a half not linked back yet
+		"ETSSSH":                                   {}, // the old format: no longer an SSH key
+		"ETSSSH hem-ssh-agent choose-keys test":    {},
 		"ETSSSHsubx":                               {},
 		"EXTAIDxyz":                                {},
 	} {

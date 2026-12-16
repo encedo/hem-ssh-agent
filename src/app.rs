@@ -310,17 +310,8 @@ fn https_only(url: String) -> Res<String> {
 /// - classic, Ed25519: `ETSSSH:<label>[,<address>]`
 /// - post-quantum, ML-DSA-44: `ETSSSH/<kid of the Ed25519 half>:<label>[,<address>]`
 /// - its Ed25519 half: `ETSSSHsub:<kid of the ML-DSA-44 key>`
-///
-/// Classic keys are searched by the six bytes: those made before the kinds
-/// have just `ETSSSH` (and anything but `/` or `sub` after it).
-const DESCR_SSH: &[u8] = b"ETSSSH";
+const DESCR_CLASSIC: &[u8] = b"ETSSSH:";
 const DESCR_PQC: &[u8] = b"ETSSSH/";
-const DESCR_HALF: &[u8] = b"ETSSSHsub";
-
-/// A classic SSH key's description: not a post-quantum key's or a half's.
-fn classic(descr: &[u8]) -> bool {
-    descr.starts_with(DESCR_SSH) && !descr.starts_with(DESCR_PQC) && !descr.starts_with(DESCR_HALF)
-}
 
 /// The kid of the Ed25519 half in a post-quantum key's description.
 fn pqc_half(descr: &[u8]) -> Option<String> {
@@ -337,7 +328,7 @@ fn pqc_half(descr: &[u8]) -> Option<String> {
 async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
     let hem = Hem::new(&url(url_flag, cfg.as_ref())?, HemOptions::default())?;
     let mut tok: Option<String> = None;
-    for (prefix, key_type) in [(DESCR_SSH, "ED25519"), (DESCR_PQC, "MLDSA44")] {
+    for (prefix, key_type) in [(DESCR_CLASSIC, "ED25519"), (DESCR_PQC, "MLDSA44")] {
         let opts = || SearchOptions { key_type: Some(key_type.into()), ..Default::default() };
         let found = match hem.search_keys_all(tok.as_deref(), prefix, opts()).await {
             Err(e) if tok.is_none() && (e.status == 401 || e.status == 403) => {
@@ -354,8 +345,7 @@ async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
         };
         for k in found.into_iter().filter(|k| k.key_type == key_type && k.flags.iter().any(|f| f == "PKEY")) {
             match key_type {
-                "ED25519" if k.description.as_deref().is_some_and(classic) => println!("{}  {}", k.kid, k.label),
-                "ED25519" => continue,
+                "ED25519" => println!("{}  {}", k.kid, k.label),
                 _ => match k.description.as_deref().and_then(pqc_half) {
                     Some(half) => println!("{}  {}  (post-quantum: --kid {} --kid2 {half})", k.kid, k.label, k.kid),
                     None => continue,
@@ -656,17 +646,7 @@ fn uninstall() -> Res<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{classic, https_only, pqc_half};
-
-    #[test]
-    fn classic_keys_old_and_new() {
-        for d in ["ETSSSH", "ETSSSH:laptop", "ETSSSH hem-ssh-agent choose-keys test"] {
-            assert!(classic(d.as_bytes()), "{d}");
-        }
-        for d in ["ETSSSH/af6c0dc2ccf97d2f691561620496cd1c:x", "ETSSSHsub:af6c", "EXTAID"] {
-            assert!(!classic(d.as_bytes()), "{d}");
-        }
-    }
+    use super::{https_only, pqc_half};
 
     #[test]
     fn the_half_of_a_post_quantum_key() {

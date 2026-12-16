@@ -129,12 +129,10 @@ func (k *keySession) token(ctx context.Context, scopes []string) (string, error)
 // token. The private half in the HEM only (PKEY: an imported public key
 // cannot sign), by label - as `hem-ssh-agent keys`.
 func (k *keySession) search(ctx context.Context) ([]hemKey, error) {
-	// Classic: by the six bytes, for the keys made before the kinds too
-	// (parseDescr tells them from the rest).
 	kinds := []struct {
 		prefix, typ string
 		kind        byte
-	}{{sshDescrPrefix, "ED25519", ':'}, {descrPQC, "MLDSA44", '/'}}
+	}{{descrClassic, "ED25519", ':'}, {descrPQC, "MLDSA44", '/'}}
 	var tok string
 	var keys []hemKey
 	for _, kind := range kinds {

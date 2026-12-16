@@ -8,9 +8,7 @@ package main
 //	post-quantum, ML-DSA-44:     ETSSSH/<kid of the Ed25519 half>:<label>[,<address>]
 //	its Ed25519 half:            ETSSSHsub:<kid of the ML-DSA-44 key>
 //
-// The two keys of a post-quantum pair link to each other. Keys made before
-// this (description "ETSSSH" and anything but "/" or "sub" after it) are
-// classic ones without an address. <address> is the
+// The two keys of a post-quantum pair link to each other. <address> is the
 // optional rest of an ssh address, [login@]host[:port] (IPv6 as [::1]); the
 // label takes no comma. The whole description is at most 128 bytes.
 
@@ -79,8 +77,6 @@ func parseDescr(d []byte) parsedDescr {
 			l, a := splitAddr(rest[kidHex+1:])
 			return parsedDescr{kind: '/', kid2: strings.ToLower(rest[:kidHex]), label: l, addr: a}
 		}
-	case strings.HasPrefix(s, sshDescrPrefix) && !strings.HasPrefix(s, sshDescrPrefix+"sub"):
-		return parsedDescr{kind: ':'} // made before the kinds
 	}
 	return parsedDescr{}
 }
