@@ -2,8 +2,8 @@
 
 A release is a version tag. `.github/workflows/release.yml` builds every
 platform (the same `build.yml` as every push: tests, then the platform's
-`gui/<os>/build.sh`), signs the Windows executables and attaches the files
-to a **draft** GitHub Release. Publishing the draft is done by hand.
+`gui/<os>/build.sh`), signs the Windows executables, signs and notarizes
+the macOS app and attaches the files to a **draft** GitHub Release. Publishing the draft is done by hand.
 
 ## Steps
 
@@ -18,8 +18,8 @@ to a **draft** GitHub Release. Publishing the draft is done by hand.
 
    The tag has to name the version (`v<version>`, or `v<version>-rc1` for a
    pre-release); otherwise the run stops at once.
-4. If Windows signing is switched on (below), approve the `release`
-   environment when the run waits for it.
+4. If signing is switched on (below), approve the `release` environment
+   when the run waits for it (once per signing job: Windows, macOS).
 5. Read the draft release over and publish it.
 
 ## What the release carries
@@ -35,7 +35,7 @@ Twelve files and `SHA256SUMS`:
 for Linux and Windows on amd64 and arm64, and macOS on Apple silicon (arm64).
 Linux bundles are
 `.tar.gz` with `install.sh`; Windows bundles are `.zip` with `install.ps1`;
-macOS bundles are unsigned for now.
+macOS bundles are `.zip` with `install.sh`, the command line `.tar.gz`.
 
 ## Windows signing (Azure Artifact Signing)
 
@@ -61,8 +61,26 @@ The job signs every `.exe` inside the Windows zips (agent, its background
 twin, the window), checks each with `signtool verify /pa` and a timestamp,
 and zips them again.
 
-## macOS (later)
+## macOS signing and notarization
 
-A DMG signed with the Developer ID and notarized, as encedo-chat's
-`desktop.yml` does; it needs an App Store Connect API key of its own for this
-app. Until then the macOS bundles go out unsigned.
+As encedo-chat's `desktop.yml`, with the same values. Without
+`APPLE_SIGNING_IDENTITY` the `sign-macos` job is skipped and the macOS files
+go out as built: ad hoc signed, so a downloaded copy needs
+`xattr -dr com.apple.quarantine` before it runs.
+
+Needed once (on the repository, or on the organization and shared with this
+repository):
+
+- **Variables:** `APPLE_SIGNING_IDENTITY` (`Developer ID Application:
+  <company> (<TEAMID>)`), `APPLE_API_KEY` (the App Store Connect API key id),
+  `APPLE_API_ISSUER` (its issuer id).
+- **Secrets:** `APPLE_CERTIFICATE` (the Developer ID Application `.p12`,
+  base64 on one line), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_P8` (the
+  `.p8` file's text).
+
+The job puts the certificate into a throwaway keychain, signs the agent and
+the window inside `HEM SSH agent.app`, then the app, and the command line
+binary - each with the Hardened Runtime and a timestamp - notarizes the app
+and the binary with `notarytool`, staples the app, checks the signatures and
+`spctl`, and packs the zip and the tar.gz again under the same names. A bare
+binary cannot be stapled: Gatekeeper fetches its ticket on the first run.

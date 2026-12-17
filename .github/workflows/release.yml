@@ -1,9 +1,10 @@
 name: Release
 
 # A version tag (v<Cargo.toml version>, e.g. v0.1.0) builds every platform,
-# signs the Windows executables and puts the release's files into a draft
-# GitHub Release for a person to read over and publish. A manual run builds
-# the same and releases nothing; it signs only when asked.
+# signs the Windows executables, signs and notarizes the macOS app and puts
+# the release's files into a draft GitHub Release for a person to read over
+# and publish. A manual run builds the same and releases nothing; it signs
+# only when asked.
 #
 # The shape is encedo-chat's and encedo-wg-hsm's: the draft exists before the
 # matrix does, the builds and the signing fill in behind it, and publishing
@@ -16,8 +17,9 @@ on:
     inputs:
       sign:
         description: >-
-          Sign the Windows build with the company certificate. The run waits
-          for a reviewer before anything is signed.
+          Sign the Windows and macOS builds with the company certificates
+          (macOS also notarized). The run waits for a reviewer before
+          anything is signed.
         type: boolean
         default: false
 
@@ -200,22 +202,203 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The release's files, into the draft. Runs when signing was skipped (no
-  # Azure variables) but not when it failed: a red signing leaves the draft
-  # empty rather than shipping unsigned files a person did not ask for.
+  # macOS: Developer ID signature, notarization and stapling, as encedo-chat's
+  # desktop.yml. Switched on by the repository VARIABLE APPLE_SIGNING_IDENTITY
+  # ("Developer ID Application: <company> (<TEAMID>)"), like Windows by
+  # AZURE_CLIENT_ID: without it the job is skipped and the macOS files go out
+  # as built (ad hoc signed). With it set, everything else is required and a
+  # missing one fails here, by name.
+  #
+  #   variables (identifiers, not secrets): APPLE_SIGNING_IDENTITY,
+  #     APPLE_API_ISSUER (App Store Connect issuer id), APPLE_API_KEY (key id)
+  #   secrets (in the `release` environment or the organization's):
+  #     APPLE_CERTIFICATE (the .p12, base64 on one line),
+  #     APPLE_CERTIFICATE_PASSWORD, APPLE_API_KEY_P8 (the .p8 file's text)
+  #
+  # Same reviewer gate as Windows (environment `release`). The certificate
+  # lives in a throwaway keychain for this job only. Inside out: the two
+  # executables in Contents/MacOS, then the app, all with the Hardened
+  # Runtime and a timestamp - notarization refuses either missing. The app is
+  # notarized and stapled, so Gatekeeper accepts it offline too; the command
+  # line binary is notarized as well but a bare binary cannot carry a
+  # staple - Gatekeeper asks Apple for its ticket on first run. The zip and
+  # the tar.gz are made again around the signed copies, with the names they
+  # had.
+  sign-macos:
+    name: Sign for macOS
+    needs: build
+    if: >-
+      needs.build.result == 'success' && vars.APPLE_SIGNING_IDENTITY != '' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.sign))
+    runs-on: macos-latest
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+    env:
+      IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+      ISSUER: ${{ vars.APPLE_API_ISSUER }}
+      KEY_ID: ${{ vars.APPLE_API_KEY }}
+    steps:
+      - name: Download the bundles (agent + window)
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-gui
+          path: in
+
+      - name: Download the bundles (command line)
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-cli
+          path: in
+
+      - name: Unpack the macOS bundles
+        run: |
+          set -euo pipefail
+          set -- in/*-macos-*.zip in/*-macos-*.tar.gz
+          [ $# -eq 2 ] && [ -f "$1" ] && [ -f "$2" ] || { echo "::error::expected one macOS zip and one macOS tar.gz in: $(ls in)"; exit 1; }
+          mkdir work
+          ditto -x -k "$1" work
+          tar -C work -xzf "$2"
+          ls -l work
+
+      - name: Certificate into a throwaway keychain
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASS: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "$CERT" ]      || missing="$missing APPLE_CERTIFICATE(secret)"
+          [ -n "$CERT_PASS" ] || missing="$missing APPLE_CERTIFICATE_PASSWORD(secret)"
+          [ -n "$P8" ]        || missing="$missing APPLE_API_KEY_P8(secret)"
+          [ -n "$ISSUER" ]    || missing="$missing APPLE_API_ISSUER(variable)"
+          [ -n "$KEY_ID" ]    || missing="$missing APPLE_API_KEY(variable)"
+          if [ -n "$missing" ]; then
+            echo "::error::APPLE_SIGNING_IDENTITY is set but these are not:$missing"
+            exit 1
+          fi
+          kc="$RUNNER_TEMP/sign.keychain-db"
+          kp=$(uuidgen)
+          security create-keychain -p "$kp" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kp" "$kc"
+          printf '%s' "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASS" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kp" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$kc" | grep -F "\"$IDENTITY\"" \
+            || { echo "::error::the certificate holds no identity named '$IDENTITY'"; exit 1; }
+          printf '%s\n' "$P8" > "$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          echo "KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          echo "signing as: $IDENTITY"
+
+      - name: Sign
+        run: |
+          set -euo pipefail
+          sign() { codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$@"; }
+          app=$(find work -maxdepth 2 -type d -name 'HEM SSH agent.app' | head -1)
+          cli=$(find work -maxdepth 2 -type f -path '*/hem-ssh-agent-cli-*/hem-ssh-agent' | head -1)
+          [ -n "$app" ] && [ -n "$cli" ] || { echo "::error::no app or no command line binary in work/"; exit 1; }
+          sign "$app/Contents/MacOS/hem-ssh-agent"
+          sign "$app/Contents/MacOS/hem-ssh-agent-gui"
+          sign "$app"
+          sign "$cli"
+          { echo "APP=$app"; echo "CLI=$cli"; } >> "$GITHUB_ENV"
+
+      # notarytool waits for Apple's answer; on anything but Accepted the
+      # log says why, and the job stops before a file is replaced.
+      - name: Notarize
+        run: |
+          set -euo pipefail
+          notarize() {
+            out=$(xcrun notarytool submit "$1" --key "$RUNNER_TEMP/AuthKey_$KEY_ID.p8" \
+              --key-id "$KEY_ID" --issuer "$ISSUER" --wait --timeout 30m --output-format json)
+            echo "$out"
+            id=$(printf '%s' "$out" | plutil -extract id raw -)
+            status=$(printf '%s' "$out" | plutil -extract status raw -)
+            if [ "$status" != Accepted ]; then
+              xcrun notarytool log "$id" --key "$RUNNER_TEMP/AuthKey_$KEY_ID.p8" \
+                --key-id "$KEY_ID" --issuer "$ISSUER" || true
+              echo "::error::notarization of $1: $status"
+              exit 1
+            fi
+          }
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/app.zip"
+          notarize "$RUNNER_TEMP/app.zip"
+          ditto -c -k "$CLI" "$RUNNER_TEMP/cli.zip"
+          notarize "$RUNNER_TEMP/cli.zip"
+          xcrun stapler staple "$APP"
+
+      - name: Every signature must verify, the app must pass Gatekeeper
+        run: |
+          set -euo pipefail
+          for f in "$APP" "$CLI"; do
+            codesign --verify --deep --strict --verbose=2 "$f"
+            codesign -d --verbose=2 "$f" > "$RUNNER_TEMP/cs.txt" 2>&1
+            cat "$RUNNER_TEMP/cs.txt"
+            grep -q '^Authority=Developer ID Application' "$RUNNER_TEMP/cs.txt" \
+              || { echo "::error::$f: not signed with a Developer ID Application certificate"; exit 1; }
+            grep -q 'flags=.*runtime' "$RUNNER_TEMP/cs.txt" \
+              || { echo "::error::$f: no Hardened Runtime"; exit 1; }
+            grep -q '^Timestamp=' "$RUNNER_TEMP/cs.txt" \
+              || { echo "::error::$f: no secure timestamp"; exit 1; }
+          done
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+
+      # Back into the files the build made, same names, same one folder each.
+      - name: Pack the signed bundles
+        run: |
+          set -euo pipefail
+          mkdir signed
+          for d in work/*/; do
+            n=$(basename "$d")
+            case "$n" in
+              hem-ssh-agent-cli-*) tar -C work -czf "signed/$n.tar.gz" "$n" ;;
+              *) (cd work && ditto -c -k --keepParent "$n" "../signed/$n.zip") ;;
+            esac
+          done
+          ls -l signed
+          [ "$(ls signed | wc -l | tr -d ' ')" -eq 2 ] || { echo "::error::expected 2 macOS files"; exit 1; }
+
+      - name: Upload the signed bundles
+        uses: actions/upload-artifact@v7
+        with:
+          name: hem-ssh-agent-macos-signed
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove the keychain and the API key
+        if: always()
+        run: |
+          [ -z "${KEYCHAIN:-}" ] || security delete-keychain "$KEYCHAIN" || true
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8
+
+  # The release's files, into the draft. Runs when a signing job was skipped
+  # (no Azure or Apple variables) but not when one failed: a red signing
+  # leaves the draft empty rather than shipping unsigned files a person did
+  # not ask for.
   publish:
     name: attach to the draft
-    needs: [draft, build, sign]
+    needs: [draft, build, sign, sign-macos]
     if: >-
       !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
       needs.draft.result == 'success' && needs.build.result == 'success' &&
-      (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+      (needs.sign.result == 'success' || needs.sign.result == 'skipped') &&
+      (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       SIGNED: ${{ needs.sign.result == 'success' }}
+      SIGNED_MAC: ${{ needs.sign-macos.result == 'success' }}
     steps:
       - name: Download the bundles (agent + window)
         uses: actions/download-artifact@v8
@@ -237,15 +420,31 @@ jobs:
           name: hem-ssh-agent-windows-signed
           path: signed
 
-      # Linux (.tar.gz and .deb) and macOS go out as built (macOS signing comes later, see
-      # docs/RELEASING.md); Windows signed, or marked -unsigned when the
-      # Azure variables are not set yet.
+      - name: Download the signed macOS bundles
+        if: needs.sign-macos.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-macos-signed
+          path: signed-mac
+
+      # Linux (.tar.gz and .deb) goes out as built; Windows signed, or marked
+      # -unsigned when the Azure variables are not set; macOS signed and
+      # notarized, or as built (ad hoc signed) when the Apple variables are
+      # not set - Gatekeeper then needs `xattr -dr com.apple.quarantine`.
       - name: Attach
         run: |
           set -euo pipefail
           mkdir out
-          for f in in/*-linux-*.tar.gz in/*.deb in/*-macos-*.zip in/*-macos-*.tar.gz; do
+          for f in in/*-linux-*.tar.gz in/*.deb; do
             [ -f "$f" ] && cp "$f" out/
+          done
+          for f in in/*-macos-*.zip in/*-macos-*.tar.gz; do
+            [ -f "$f" ] || continue
+            if [ "$SIGNED_MAC" = true ]; then
+              cp "signed-mac/$(basename "$f")" out/
+            else
+              cp "$f" out/
+            fi
           done
           for f in in/*-windows-*.zip; do
             [ -f "$f" ] || continue

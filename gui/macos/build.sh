@@ -6,8 +6,9 @@
 #
 # Both halves are stamped with the same build (<version>+<commit>): the agent
 # refuses a token from a window of another build (src/control.rs). The app is
-# signed ad hoc only; a copy made on another Mac needs a Developer ID
-# signature and notarisation, or `xattr -dr com.apple.quarantine`.
+# signed ad hoc here; release.yml signs it with the Developer ID and notarizes
+# it (docs/RELEASING.md). An ad hoc copy from another Mac needs
+# `xattr -dr com.apple.quarantine`.
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

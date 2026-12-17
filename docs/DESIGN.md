@@ -296,7 +296,7 @@ hem-sdk-go/     submodule: the HEM SDK the window uses
                 build.yml (linux, windows x amd64, arm64, macos arm64 - on
                 runners of that kind: clippy, tests,
                 gui vet/test, gui/<platform>/build.sh), release.yml (a v* tag:
-                a draft release, Windows signed - docs/RELEASING.md)
+                a draft release, Windows and macOS signed - docs/RELEASING.md)
 ```
 
 Agent protocol: `ssh-agent-lib` main (`5553eaa`, MIT/Apache-2.0; framing,
@@ -354,8 +354,10 @@ Windows 2.56 (bundled OpenSSH 10.5p1):
 5. Post-quantum keys (`ssh-mldsa44-ed25519`) - **done** (2026-12-16),
    tested against OpenSSH 10.5 and 10.6.
 6. Releases: `release.yml`, Windows signed through Azure Artifact Signing,
-   a `.deb` for Linux - **written** (2026-12-17), not run yet.
-7. Confirm-per-sign; macOS Developer ID and notarisation.
+   macOS Developer ID signed and notarized, a `.deb` for Linux - v0.1.0
+   released unsigned (2026-12-17); the signing jobs wait for the
+   certificates.
+7. Confirm-per-sign.
 
 ## Open
 

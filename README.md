@@ -46,8 +46,10 @@ on amd64 and arm64 and for macOS on Apple silicon:
 - `hem-ssh-agent_<version>_<arch>.deb` for Debian and Ubuntu;
 - `hem-ssh-agent-cli-...`: the command line alone.
 
-Each push also builds them as GitHub Actions artifacts (kept 7 days). Windows
-release builds are code-signed; macOS builds are not signed yet. The installers
+Each push also builds them as GitHub Actions artifacts (kept 7 days). Release
+builds are code-signed on Windows and signed and notarized on macOS, once the
+certificates are configured (docs/RELEASING.md); until then they go out
+marked `-unsigned` (Windows) or ad hoc signed (macOS). The installers
 work for the current user, with no administrator or root rights, and start the
 window at logon. The window starts the agent.
 
