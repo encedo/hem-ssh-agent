@@ -132,7 +132,7 @@ type Last struct {
 
 // version must equal the agent's build (src/control.rs Build::current) for a
 // token to be accepted; build.sh / the packaging stamp both the same way.
-var version = "0.1.0"
+var version = "0.2.0"
 
 func currentBuild() *Build { return &Build{Release: version} }
 
