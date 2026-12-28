@@ -851,7 +851,8 @@ async fn sign_composite_p384(hem: &Hem, token: &str, kid: &str, kid2: &str, data
     let m = m_prime(LABEL_P384, data);
     let opts = MldsaOptions { ctx: Some(LABEL_P384.to_vec()), ..Default::default() };
     let dsa = hem.mldsa_sign(token, kid, &m, opts).await?;
-    let opts = SignOptions { alg: "SHA384WithECDSA".into(), ..Default::default() };
+    // The draft (-04, 4.2.2.2) wants ECDSA's k from RFC 6979; the HEM draws it at random unless asked.
+    let opts = SignOptions { alg: "SHA384WithECDSA".into(), det: true, ..Default::default() };
     let rs = hem.exdsa_sign(token, kid2, &m, opts).await?;
     signature_p384(&dsa, &rs).map_err(|e| HemError::new("bad_response", e))
 }

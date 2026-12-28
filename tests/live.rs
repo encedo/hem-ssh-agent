@@ -307,4 +307,11 @@ async fn composite_p384_key_signs() {
     eprintln!("signed in {:?}", started.elapsed());
     assert_eq!(sig.algorithm().as_str(), composite::ALG_P384);
     signature::Verifier::verify(&key.public, &data, &sig).expect("ssh-key's composite verifier accepts it");
+
+    // ECDSA's k is RFC 6979's: the same data again, the same r and s.
+    let again = agent
+        .sign(SignRequest { credential: PublicCredential::Key(key.public.clone()), data, flags: 0 })
+        .await
+        .unwrap();
+    assert_eq!(again.as_bytes()[composite::MLDSA87_SIG..], sig.as_bytes()[composite::MLDSA87_SIG..]);
 }
