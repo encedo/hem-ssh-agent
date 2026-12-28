@@ -24,8 +24,9 @@ happens between ssh and sshd. The agent and the HEM take no part in it.
 **Status:** `ssh-mldsa44-ed25519` is implemented. Logins and git signing work
 end to end against OpenSSH 10.5 and 10.6 (see "Implementation" below).
 `ssh-mldsa87-p384` is implemented too (2026-12-28), from `ssh-mldsa-ecdsa.c` of
-10.7; its signatures verify with ssh-key's own verifier. No login against
-OpenSSH yet.
+10.7; its signatures verify with ssh-key's own verifier. A login to an
+OpenSSH 10.7 sshd works (2026-12-28), with a small Go client carrying the
+agent's signature; the 10.7 `ssh` client itself is not tried yet.
 
 ## What OpenSSH has (from the code)
 
@@ -158,5 +159,5 @@ Tested:
 
 - Signing time of ML-DSA-44 and ML-DSA-87 on the PPA and the EPA.
 - Hosting services: GitHub, GitLab.
-- `ssh-mldsa87-p384`: a login against OpenSSH 10.7 or later.
+- `ssh-mldsa87-p384`: a login with the `ssh` client of OpenSSH 10.7 or later.
 - Moving off `ssh-agent-lib` main once it has a release.
