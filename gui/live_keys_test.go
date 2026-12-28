@@ -21,6 +21,16 @@ import (
 const liveLabel = "hem-ssh-agent-gui live PQC"
 
 func TestLiveKeysPQC(t *testing.T) {
+	for _, s := range pqcSchemes {
+		t.Run(s.name, func(t *testing.T) { liveKeysPQC(t, s) })
+	}
+}
+
+func liveKeysPQC(t *testing.T, s *pqcScheme) {
+	liveLabel := liveLabel
+	if s != pqc44 {
+		liveLabel += " " + s.dsaName
+	}
 	url, pass := os.Getenv("HEM_URL"), os.Getenv("HEM_PASSWORD")
 	if url == "" || pass == "" {
 		t.Skip("HEM_URL and HEM_PASSWORD not set")
@@ -44,7 +54,7 @@ func TestLiveKeysPQC(t *testing.T) {
 	}
 	k, ok := find()
 	if !ok {
-		made, err := ks.create(ctx, liveLabel, "git@example.com:2222", true)
+		made, err := ks.create(ctx, liveLabel, "git@example.com:2222", s)
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
@@ -53,7 +63,7 @@ func TestLiveKeysPQC(t *testing.T) {
 			t.Fatal("the new pair is not found by the search")
 		}
 	}
-	if !k.pqc() || k.Addr != "git@example.com:2222" {
+	if !k.pqc() || k.scheme() != s || k.Addr != "git@example.com:2222" {
 		t.Fatalf("found %+v", k)
 	}
 	one := []hemKey{k}
@@ -73,7 +83,7 @@ func TestLiveKeysPQC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mldsa, ed, ok := parseComposite(line); !ok || len(mldsa) != mldsa44PK || len(ed) != 32 {
+	if got, _, _ := parseComposite(line); got != s {
 		t.Fatal("line not read back")
 	}
 	t.Logf("%s  %s ... (%d characters)", k.KID, line[:40], len(line))

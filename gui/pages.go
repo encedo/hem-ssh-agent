@@ -155,7 +155,7 @@ func (u *ui) build() {
 	u.keyAddr = widget.NewEntry()
 	u.keyAddr.SetPlaceHolder("optional, e.g. git@example.com:22")
 	u.keyAddr.OnSubmitted = func(string) { u.submit() }
-	u.keyType = widget.NewSelect([]string{"ssh-ed25519", pqcName}, nil)
+	u.keyType = widget.NewSelect(keyTypes, nil)
 	u.keyType.SetSelected("ssh-ed25519")
 	u.ticked = map[string]bool{}
 	u.win.SetFixedSize(true) // a small dialog: no maximise, no resize
@@ -1297,7 +1297,7 @@ func (u *ui) copyMenu(k hemKey, with func(func(hemKey))) *widget.Button {
 	}
 	b = widget.NewButtonWithIcon(text, theme.MenuDropDownIcon(), func() {
 		items := []*fyne.MenuItem{fyne.NewMenuItem("Copy public key", func() { with(u.copyPublic) })}
-		if k.pqc() {
+		if k.pqc() && k.scheme().oldName != "" {
 			items = append(items, fyne.NewMenuItem("Copy public key for OpenSSH 10.4 / 10.5", func() { with(u.copyPublicOld) }))
 		}
 		items = append(items,
@@ -1326,12 +1326,12 @@ func (u *ui) copyMenu(k hemKey, with func(func(hemKey))) *widget.Button {
 
 // servedKey: a key the agent serves, from its public key line.
 func servedKey(k KeyInfo) (hemKey, bool) {
-	if mldsa, ed, ok := parseComposite(k.Public); ok {
+	if scheme, mldsa, half := parseComposite(k.Public); scheme != nil {
 		kid2 := k.Kid2
 		if kid2 == "" {
 			kid2 = "?" // an agent that does not report the half: a pair all the same
 		}
-		return hemKey{KID: k.Kid, Label: k.Comment, PubKey: mldsa, KID2: kid2, PubKey2: ed}, true
+		return hemKey{KID: k.Kid, Label: k.Comment, PubKey: mldsa, KID2: kid2, PubKey2: half, Scheme: scheme}, true
 	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(k.Public))
 	if err != nil {
@@ -1709,15 +1709,15 @@ func (u *ui) onCreateKey() {
 	u.createKey(pass)
 }
 
-// createKey makes an Ed25519 key in the HEM (a keymgmt:gen token), its
-// description the SSH prefix the search looks for, then reads its public key.
+// createKey makes a key of the type chosen in the HEM, its description one
+// the search looks for, then reads its public key.
 func (u *ui) createKey(pass []byte) {
-	name, addr, pqc := strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text), u.keyType.Selected == pqcName
+	name, addr, scheme := strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text), schemeOf(u.keyType.Selected)
 	if name == "" {
 		u.say("Give the key a label.")
 		return
 	}
-	if err := checkNewKey(name, addr, pqc); err != nil {
+	if err := checkNewKey(name, addr, scheme != nil); err != nil {
 		u.say(upperFirst(err.Error()) + ".")
 		return
 	}
@@ -1737,7 +1737,7 @@ func (u *ui) createKey(pass []byte) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		k, err := ks.create(ctx, name, addr, pqc)
+		k, err := ks.create(ctx, name, addr, scheme)
 		warn := ""
 		if errors.Is(err, errNoLinkBack) {
 			log.Printf("hem-ssh-agent-gui: %v", err)
@@ -1789,13 +1789,16 @@ func (u *ui) createdPage() fyne.CanvasObject {
 	pub.SizeName = theme.SizeNameCaptionText
 	var shown fyne.CanvasObject = pub
 	if k.pqc() && err == nil {
-		// About 1.8 kB: one line of it, and Copy for the whole.
+		// 1.8 or 3.6 kB: one line of it, and Copy for the whole.
 		pub.Wrapping, pub.Truncation = fyne.TextWrapOff, fyne.TextTruncateEllipsis
 		shown = vbox(pub, muted(fmt.Sprintf("%d characters - Copy takes the whole key.", len(line))))
 	}
 	where := muted("GitHub: Settings > SSH and GPG keys > New SSH key - paste it as an Authentication key and again as a Signing key.")
 	if k.pqc() {
 		where = muted("For servers with OpenSSH 10.6 or newer; for 10.4 / 10.5 copy it under their name (Copy menu). Hosting services may not take post-quantum keys yet.")
+		if k.scheme() == pqc87 {
+			where = muted("For OpenSSH 10.7 or newer, on the server and on this computer. Hosting services may not take post-quantum keys yet.")
+		}
 	}
 	body := vbox(head, widget.NewSeparator(), bold("Public key"), widget.NewCard("", "", shown),
 		container.NewHBox(u.copyButton(*k)), where)

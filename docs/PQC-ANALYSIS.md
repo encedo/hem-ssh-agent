@@ -1,6 +1,6 @@
 # Post-quantum SSH signatures: OpenSSH, the HEM and hem-ssh-agent
 
-First written 2026-12-15, updated 2026-12-16. Sources: the OpenSSH code
+First written 2026-12-15, updated 2026-12-28. Sources: the OpenSSH code
 (openssh-portable master `ce62007`, 2026-12-15, version 10.6+), the HEM API
 reference and firmware, and the agent's code.
 
@@ -12,7 +12,7 @@ It works, and the firmware needed no change. OpenSSH has two hybrid
 | Type | Status in OpenSSH |
 |---|---|
 | `ssh-mldsa44-ed25519` | In the default lists since 10.6; under the name `ssh-mldsa44-ed25519@openssh.com` in 10.4 and 10.5. |
-| `ssh-mldsa87-p384` | Added 2026-12-05, in the default lists since 2026-12-07; in master only, no release yet. |
+| `ssh-mldsa87-p384` | Added 2026-12-05, in the default lists since 2026-12-07; released in 10.7. |
 
 Both are **two independent keys** that sign the same short digest. The agent
 keeps such a pair in the HEM (ML-DSA and Ed25519, or ML-DSA and ECDSA P-384)
@@ -23,7 +23,9 @@ happens between ssh and sshd. The agent and the HEM take no part in it.
 
 **Status:** `ssh-mldsa44-ed25519` is implemented. Logins and git signing work
 end to end against OpenSSH 10.5 and 10.6 (see "Implementation" below).
-`ssh-mldsa87-p384` waits for an OpenSSH release.
+`ssh-mldsa87-p384` is implemented too (2026-12-28), from `ssh-mldsa-ecdsa.c` of
+10.7; its signatures verify with ssh-key's own verifier. No login against
+OpenSSH yet.
 
 ## What OpenSSH has (from the code)
 
@@ -146,7 +148,6 @@ Tested:
   (GitHub, GitLab) were not checked. Until then an Ed25519 key stays beside the
   post-quantum one.
 - **Draft:** the format changed its name once and may change again.
-  `ssh-mldsa87-p384` has no release yet.
 - **Token limit:** 8 scopes, so at most 4 hybrid keys at a time.
 - **Security:** the hybrid holds while either component holds: a forger has to
   break both. The pair's Ed25519 key must not be used anywhere else (the draft
@@ -157,5 +158,5 @@ Tested:
 
 - Signing time of ML-DSA-44 and ML-DSA-87 on the PPA and the EPA.
 - Hosting services: GitHub, GitLab.
-- `ssh-mldsa87-p384`, once OpenSSH releases it.
+- `ssh-mldsa87-p384`: a login against OpenSSH 10.7 or later.
 - Moving off `ssh-agent-lib` main once it has a release.

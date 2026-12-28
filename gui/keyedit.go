@@ -55,8 +55,8 @@ func (u *ui) editKeyPage(s Status) fyne.CanvasObject {
 	if k == nil {
 		return frame(layout.NewSpacer(), u.buttons(nil, widget.NewButton("Back", u.backToKeys)))
 	}
-	kind := widget.NewSelect([]string{"ssh-ed25519", pqcName}, nil)
-	kind.SetSelected(map[bool]string{false: "ssh-ed25519", true: pqcName}[k.pqc()])
+	kind := widget.NewSelect(keyTypes, nil)
+	kind.SetSelected(k.typeName())
 	kind.Disable() // a key's type is what it is
 	items := [][2]fyne.CanvasObject{
 		field("Label", u.keyName, "Shown in the list and in ssh-add -l"),

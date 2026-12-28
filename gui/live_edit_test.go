@@ -38,8 +38,9 @@ func TestLiveEditDelete(t *testing.T) {
 		}
 		return hemKey{}, false
 	}
-	for _, pqc := range []bool{false, true} {
-		made, err := ks.create(ctx, "gui live edit", "", pqc)
+	for _, s := range append([]*pqcScheme{nil}, pqcSchemes...) {
+		pqc := s != nil
+		made, err := ks.create(ctx, "gui live edit", "", s)
 		if err != nil {
 			t.Fatalf("create (pqc %v): %v", pqc, err)
 		}
@@ -52,7 +53,7 @@ func TestLiveEditDelete(t *testing.T) {
 		}
 		if pqc { // the half: its label, and still linked back
 			e, err := ks.c.SearchKeysAll(ctx, "", subDescr(k.KID), hem.SearchOpts{Match: hem.MatchPrefix})
-			if err != nil || len(e) != 1 || !strings.EqualFold(e[0].KID, k.KID2) || e[0].Label != halfLabel("gui live edited") {
+			if err != nil || len(e) != 1 || !strings.EqualFold(e[0].KID, k.KID2) || e[0].Label != halfLabel("gui live edited", s) {
 				t.Fatalf("half after update: %v %+v", err, e)
 			}
 		}
@@ -68,6 +69,6 @@ func TestLiveEditDelete(t *testing.T) {
 				t.Fatal("the half is left")
 			}
 		}
-		t.Logf("pqc %v: made %s, edited, deleted", pqc, made.KID)
+		t.Logf("%s: made %s, edited, deleted", made.typeName(), made.KID)
 	}
 }

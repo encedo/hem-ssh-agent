@@ -5,19 +5,25 @@ package main
 // pattern and compares bytes):
 //
 //	classic, Ed25519:            ETSSSH:<label>[,<address>]
-//	post-quantum, ML-DSA-44:     ETSSSH/<kid of the Ed25519 half>:<label>[,<address>]
-//	its Ed25519 half:            ETSSSHsub:<kid of the ML-DSA-44 key>
+//	post-quantum, ML-DSA:        ETSSSH/<kid of its half>:<label>[,<address>]
+//	its half:                    ETSSSHsub:<kid of the ML-DSA key>
 //
-// The two keys of a post-quantum pair link to each other. <address> is the
+// The type of the HEM's ML-DSA key says which pair it is: ML-DSA-44 with an
+// Ed25519 half, ML-DSA-87 with a P-384 one. The two keys of a post-quantum pair link to each other. <address> is the
 // optional rest of an ssh address, [login@]host[:port] (IPv6 as [::1]); the
 // label takes no comma. The whole description is at most 128 bytes.
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,7 +64,7 @@ func labelAddr(label, addr string) string {
 // of the three kinds.
 type parsedDescr struct {
 	kind  byte   // ':' classic, '/' post-quantum, 's' the half
-	kid2  string // post-quantum: the half; the half: its ML-DSA-44 key
+	kid2  string // post-quantum: the half; the half: its ML-DSA key
 	label string
 	addr  string
 }
@@ -159,18 +165,94 @@ func sshCommand(addr string) string {
 	return "ssh " + host
 }
 
-// The post-quantum composite key of OpenSSH (ssh-mldsa-eddsa.c): the
-// ML-DSA-44 public key and the Ed25519 one in one blob. OpenSSH 10.6 calls it
-// pqcName, 10.4 / 10.5 pqcNameOld - the same format (src/composite.rs).
+// The post-quantum composite keys of OpenSSH: an ML-DSA public key and a
+// classic one in one blob, two HEM keys (src/composite.rs).
+//
+//   - ssh-mldsa44-ed25519 (ssh-mldsa-eddsa.c): OpenSSH 10.6 calls it pqcName,
+//     10.4 / 10.5 pqcNameOld - the same format.
+//   - ssh-mldsa87-p384 (ssh-mldsa-ecdsa.c): since OpenSSH 10.7, one name.
 const (
 	pqcName    = "ssh-mldsa44-ed25519"
 	pqcNameOld = "ssh-mldsa44-ed25519@openssh.com"
 	mldsa44PK  = 1312
+	pqc87Name  = "ssh-mldsa87-p384"
+	mldsa87PK  = 2592
+	p384Point  = 97 // uncompressed; the HEM gives the 49-byte compressed one
 )
+
+// pqcScheme: one kind of composite key, and the HEM keys it is made of.
+type pqcScheme struct {
+	name, oldName string // OpenSSH's; oldName "" when there is one name only
+	dsaType       string // the HEM's type of the ML-DSA key
+	dsaName       string
+	dsaPK         int
+	halfType      string // and of the other half
+	halfMode      string // keymgmt/create mode (NIST curves need one)
+	halfName      string
+	halfPK        int // as SSH carries it
+}
+
+var (
+	pqc44 = &pqcScheme{name: pqcName, oldName: pqcNameOld, dsaType: "MLDSA44", dsaName: "ML-DSA-44", dsaPK: mldsa44PK,
+		halfType: "ED25519", halfName: "Ed25519", halfPK: ed25519.PublicKeySize}
+	pqc87 = &pqcScheme{name: pqc87Name, dsaType: "MLDSA87", dsaName: "ML-DSA-87", dsaPK: mldsa87PK,
+		halfType: "SECP384R1", halfMode: "ExDSA", halfName: "P-384", halfPK: p384Point}
+	pqcSchemes = []*pqcScheme{pqc44, pqc87}
+	// keyTypes: what New SSH key offers, OpenSSH's names.
+	keyTypes = []string{"ssh-ed25519", pqcName, pqc87Name}
+)
+
+// schemeOf: the composite kind of an OpenSSH key type; nil for another type.
+func schemeOf(name string) *pqcScheme {
+	for _, s := range pqcSchemes {
+		if name == s.name || (s.oldName != "" && name == s.oldName) {
+			return s
+		}
+	}
+	return nil
+}
+
+// blob: the key part of the public key - the two halves; an EC point is an
+// SSH string of its own.
+func (s *pqcScheme) blob(mldsa, half []byte) []byte {
+	b := slices.Clone(mldsa)
+	if s == pqc87 {
+		b = binary.BigEndian.AppendUint32(b, uint32(len(half)))
+	}
+	return append(b, half...)
+}
+
+// split: blob taken apart; ok false when it is not one of this kind.
+func (s *pqcScheme) split(b []byte) (mldsa, half []byte, ok bool) {
+	if len(b) < s.dsaPK {
+		return nil, nil, false
+	}
+	mldsa, half = b[:s.dsaPK], b[s.dsaPK:]
+	if s == pqc87 {
+		if len(half) != 4+p384Point || binary.BigEndian.Uint32(half) != p384Point {
+			return nil, nil, false
+		}
+		half = half[4:]
+	}
+	return mldsa, half, len(half) == s.halfPK
+}
+
+// expandP384: the whole P-384 point from the HEM's compressed one.
+func expandP384(b []byte) ([]byte, error) {
+	x, y := elliptic.UnmarshalCompressed(elliptic.P384(), b)
+	if x == nil {
+		return nil, errors.New("not a compressed P-384 public key")
+	}
+	pub, err := (&ecdsa.PublicKey{Curve: elliptic.P384(), X: x, Y: y}).ECDH()
+	if err != nil {
+		return nil, err
+	}
+	return pub.Bytes(), nil
+}
 
 type compositeKey struct {
 	name string
-	key  []byte // mldsa44_pk[1312] || ed25519_pk[32]
+	key  []byte // pqcScheme.blob
 }
 
 func (c compositeKey) Type() string { return c.name }
@@ -186,25 +268,30 @@ func (c compositeKey) Verify([]byte, *ssh.Signature) error {
 	return errors.New("composite signatures are not verified here")
 }
 
-// parseComposite: a composite key from its public key line, under either
-// name; ok false for another key type.
-func parseComposite(line string) (mldsa, ed []byte, ok bool) {
+// parseComposite: a composite key from its public key line, under any of
+// its names; nil for another key type.
+func parseComposite(line string) (s *pqcScheme, mldsa, half []byte) {
 	f := strings.Fields(line)
-	if len(f) < 2 || (f[0] != pqcName && f[0] != pqcNameOld) {
-		return nil, nil, false
+	if len(f) < 2 || schemeOf(f[0]) == nil {
+		return nil, nil, nil
 	}
 	blob, err := base64.StdEncoding.DecodeString(f[1])
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, nil
 	}
 	var w struct {
 		Name string
 		Key  []byte
 	}
-	if ssh.Unmarshal(blob, &w) != nil || w.Name != f[0] || len(w.Key) != mldsa44PK+32 {
-		return nil, nil, false
+	if ssh.Unmarshal(blob, &w) != nil || w.Name != f[0] {
+		return nil, nil, nil
 	}
-	return w.Key[:mldsa44PK], w.Key[mldsa44PK:], true
+	s = schemeOf(f[0])
+	mldsa, half, ok := s.split(w.Key)
+	if !ok {
+		return nil, nil, nil
+	}
+	return s, mldsa, half
 }
 
 // upperFirst: a message from an error, as a sentence.
@@ -216,7 +303,7 @@ func upperFirst(s string) string {
 }
 
 // localOldName: the OpenSSH on this computer (ssh -V) is older than 10.6, so
-// it knows a post-quantum key under pqcNameOld only. The lines used here -
+// it knows an ML-DSA-44 key under pqcNameOld only. The lines used here -
 // git's allowed_signers, a .pub file, the fingerprint - take that name; the
 // public key copied for servers offers both. No ssh, or no version read: the
 // 10.6 name.

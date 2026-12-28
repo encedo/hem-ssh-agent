@@ -15,10 +15,13 @@ hem-sdk = { path = "hem-sdk-rust" }
 # 10.6's ssh-mldsa44-ed25519. Back to a release once one carries it.
 ssh-agent-lib = { git = "https://github.com/wiktor-k/ssh-agent-lib", rev = "5553eaa37e4a801fddd5ad629a833326407066fd" }
 # The version ssh-agent-lib uses: its KeyData / Signature types cross the API.
-# mldsa + ed25519: KeyData::MlDsa44Ed25519 (src/composite.rs).
-ssh-key = { version = "0.7", features = ["mldsa", "ed25519"] }
+# KeyData::MlDsa44Ed25519 and MlDsa87P384 (src/composite.rs).
+ssh-key = { version = "0.7", features = ["mldsa44-ed25519", "mldsa87-p384"] }
 # SHA-512 of the composite keys' M' (src/composite.rs); the version ssh-key uses.
 sha2 = "0.10"
+# ssh-mldsa87-p384: the HEM gives the P-384 public key compressed, SSH wants
+# the whole point (src/composite.rs); the version ssh-key uses.
+p384 = "0.14"
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "io-util", "sync", "time"] }
 clap = { version = "4", features = ["derive", "env"] }

@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -143,8 +146,8 @@ func TestCompositeKey(t *testing.T) {
 		if !bytes.Equal(blob, want) {
 			t.Error("blob differs")
 		}
-		m, e, ok := parseComposite(line)
-		if !ok || !bytes.Equal(m, mldsa) || !bytes.Equal(e, ed) {
+		s, m, e := parseComposite(line)
+		if s != pqc44 || !bytes.Equal(m, mldsa) || !bytes.Equal(e, ed) {
 			t.Error("not read back")
 		}
 	}
@@ -154,7 +157,7 @@ func TestCompositeKey(t *testing.T) {
 	if got := len(k.kids()); got != 2 {
 		t.Errorf("kids %d", got)
 	}
-	if _, _, ok := parseComposite("ssh-ed25519 AAAA x"); ok {
+	if s, _, _ := parseComposite("ssh-ed25519 AAAA x"); s != nil {
 		t.Error("ed25519 taken for composite")
 	}
 	half := hemKey{KID: tKid, PubKey: mldsa, KID2: tKid2}
@@ -163,6 +166,50 @@ func TestCompositeKey(t *testing.T) {
 	}
 	if _, err := opensshLine(hemKey{KID: tKid, Label: "c", PubKey: ed}); err != nil {
 		t.Error(err)
+	}
+}
+
+// ssh-mldsa87-p384 (ssh-mldsa-ecdsa.c): the ML-DSA-87 key, then the P-384
+// point as an SSH string; one name; the HEM's compressed point expanded.
+func TestCompositeKeyP384(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := priv.PublicKey.ECDH()
+	point, err := expandP384(elliptic.MarshalCompressed(elliptic.P384(), priv.X, priv.Y))
+	if err != nil || !bytes.Equal(point, pub.Bytes()) || len(point) != p384Point {
+		t.Fatalf("expanded: %v, %d bytes", err, len(point))
+	}
+	if _, err := expandP384(bytes.Repeat([]byte{5}, 49)); err == nil {
+		t.Error("garbage taken for a point")
+	}
+	mldsa := bytes.Repeat([]byte{7}, mldsa87PK)
+	k := hemKey{KID: tKid, Label: "pq", PubKey: mldsa, KID2: tKid2, PubKey2: point, Scheme: pqc87}
+	line, err := opensshLine(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old, _ := opensshLineAs(k, true); old != line {
+		t.Error("another name for 10.4 / 10.5")
+	}
+	f := strings.Fields(line)
+	blob, _ := base64.StdEncoding.DecodeString(f[1])
+	want := ssh.Marshal(struct {
+		N string
+		K []byte
+	}{pqc87Name, append(append([]byte{}, mldsa...), ssh.Marshal(struct{ P []byte }{point})...)})
+	if f[0] != pqc87Name || !bytes.Equal(blob, want) {
+		t.Error("blob differs")
+	}
+	hk, ok := servedKey(KeyInfo{Kid: tKid, Kid2: tKid2, Comment: "pq", Public: line})
+	if !ok || !hk.read() || hk.scheme() != pqc87 || hk.typeName() != pqc87Name || !bytes.Equal(hk.PubKey2, point) {
+		t.Errorf("not read back: %v", ok)
+	}
+	// Another kind's sizes are no key.
+	short := compositeKey{name: pqc87Name, key: pqc44.blob(bytes.Repeat([]byte{7}, mldsa44PK), point[:32])}
+	if s, _, _ := parseComposite(strings.TrimSpace(string(ssh.MarshalAuthorizedKey(short)))); s != nil {
+		t.Error("wrong sizes accepted")
 	}
 }
 

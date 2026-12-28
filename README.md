@@ -64,8 +64,8 @@ window at logon. The window starts the agent.
 
 Open the window and give it the HEM's address. Then open **Keys...**:
 
-- **New SSH key...** makes a key inside the HEM. The type is `ssh-ed25519` or
-  `ssh-mldsa44-ed25519` (post-quantum). The address field is optional
+- **New SSH key...** makes a key inside the HEM. The type is `ssh-ed25519`,
+  or post-quantum `ssh-mldsa44-ed25519` or `ssh-mldsa87-p384`. The address field is optional
   (`login@host:port`).
 - Tick the keys ssh and git may use, then **Use**.
 - Each key's menu copies the public key (for `authorized_keys`, GitHub or a
@@ -99,8 +99,13 @@ under the name your server's OpenSSH knows:
   ends.
 
 The agent serves the key under both names, and each client picks the one it
-knows. Older OpenSSH (Ubuntu 26.04 ships 10.2) skips post-quantum keys and uses
-the Ed25519 ones.
+knows.
+
+`ssh-mldsa87-p384` (OpenSSH 10.7 and later, client and server) is the stronger
+pair: an ML-DSA-87 key and an ECDSA P-384 key.
+
+Older OpenSSH (Ubuntu 26.04 ships 10.2) skips post-quantum keys and uses the
+Ed25519 ones.
 
 ### The HEM's SSH keys
 
@@ -109,8 +114,8 @@ The window finds them by their description:
 | Key | Description |
 |---|---|
 | Ed25519 | `ETSSSH:<label>[,[<login>@]<host>[:<port>]]` |
-| post-quantum, ML-DSA-44 | `ETSSSH/<kid of its Ed25519 half>:<label>[,[<login>@]<host>[:<port>]]` |
-| its Ed25519 half | `ETSSSHsub:<kid of the ML-DSA-44 key>` |
+| post-quantum, ML-DSA-44 or ML-DSA-87 | `ETSSSH/<kid of its other half>:<label>[,[<login>@]<host>[:<port>]]` |
+| its other half, Ed25519 or P-384 | `ETSSSHsub:<kid of the ML-DSA key>` |
 
 The HEM lists descriptions without a login, so an address there is visible to
 anyone who can reach the HEM.

@@ -44,7 +44,8 @@ func hemSSHKids(ctx context.Context, url string) (map[byte]map[string]bool, bool
 	for _, kind := range []struct {
 		prefix, typ string
 		kind        byte
-	}{{descrClassic, "ED25519", ':'}, {descrPQC, "MLDSA44", '/'}, {descrSub, "ED25519", 's'}} {
+	}{{descrClassic, "ED25519", ':'}, {descrPQC, pqc44.dsaType, '/'}, {descrPQC, pqc87.dsaType, '/'},
+		{descrSub, pqc44.halfType, 's'}, {descrSub, pqc87.halfType, 's'}} {
 		entries, err := c.SearchKeysAll(ctx, "", []byte(kind.prefix), hem.SearchOpts{Match: hem.MatchPrefix, Type: kind.typ})
 		var he *hem.HemError
 		if errors.As(err, &he) && he.Status == 404 {
@@ -54,11 +55,12 @@ func hemSSHKids(ctx context.Context, url string) (map[byte]map[string]bool, bool
 			log.Printf("hem-ssh-agent-gui: checking the keys in the HEM: %v", err)
 			return nil, false
 		}
-		set := map[string]bool{}
-		for _, e := range entries {
-			set[strings.ToLower(e.KID)] = true
+		if out[kind.kind] == nil {
+			out[kind.kind] = map[string]bool{}
 		}
-		out[kind.kind] = set
+		for _, e := range entries {
+			out[kind.kind][strings.ToLower(e.KID)] = true
+		}
 	}
 	return out, true
 }

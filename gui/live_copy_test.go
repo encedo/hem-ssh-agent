@@ -76,9 +76,10 @@ func TestLiveCopyActions(t *testing.T) {
 	}
 
 	for i, k := range keys {
-		kind := "ssh-ed25519"
-		if k.pqc() {
-			kind = pqcName
+		kind := k.typeName()
+		if k.scheme() == pqc87 && localBefore107() {
+			t.Logf("%s: skipped, this ssh-keygen does not know %s", k.Label, kind)
+			continue
 		}
 		t.Run(fmt.Sprintf("%d %s %s", i, kind, k.Label), func(t *testing.T) {
 			// Copy public key.
@@ -101,7 +102,7 @@ func TestLiveCopyActions(t *testing.T) {
 			}
 			t.Logf("fingerprint agrees with ssh-keygen: %s", got)
 			// Copy for OpenSSH 10.4 / 10.5.
-			if k.pqc() {
+			if k.pqc() && k.scheme().oldName != "" {
 				old := clip(u.copyPublicOld, k)
 				if !strings.HasPrefix(old, pqcNameOld+" ") {
 					t.Errorf("old-name line %.60q", old)
@@ -143,4 +144,11 @@ func TestLiveCopyActions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// localBefore107: the OpenSSH here has no ssh-mldsa87-p384.
+func localBefore107() bool {
+	out, _ := exec.Command("ssh", "-V").CombinedOutput()
+	major, minor, ok := opensshVersion(string(out))
+	return !ok || major < 10 || major == 10 && minor < 7
 }

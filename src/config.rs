@@ -24,6 +24,8 @@
 //! kid    = "39697d0882ee3ce50c9c0380f97aef8d"   # MLDSA44
 //! kid2   = "af6c0dc2ccf97d2f691561620496cd1c"   # ED25519
 //! pubkey = "ssh-mldsa44-ed25519 AAAA... label"   # or the 10.4 / 10.5 name
+//!
+//! # `ssh-mldsa87-p384` the same way: `kid` MLDSA87, `kid2` SECP384R1.
 //! ```
 //!
 //! `url`, `[[key]]`, `auth` and `ttl` fix the HEM, the keys, how tokens are
@@ -71,8 +73,8 @@ pub enum UvSetting {
 pub struct KeyConfig {
     pub kid: String,
     pub pubkey: String,
-    /// A composite key (`ssh-mldsa44-ed25519@openssh.com`): `kid` is the
-    /// ML-DSA-44 half, this the Ed25519 half (`src/composite.rs`).
+    /// A composite key (`ssh-mldsa44-ed25519`, `ssh-mldsa87-p384`): `kid` is
+    /// the ML-DSA half, this the Ed25519 or P-384 half (`src/composite.rs`).
     #[serde(default)]
     pub kid2: Option<String>,
 }
@@ -221,7 +223,7 @@ pub fn merge(cfg: &Config, chosen: &Chosen) -> Merged {
 
 impl KeyConfig {
     /// The key as the agent serves it: `ssh-ed25519`, or with `kid2` a
-    /// composite `ssh-mldsa44-ed25519@openssh.com`. Kids are 32 hex
+    /// composite `ssh-mldsa44-ed25519` or `ssh-mldsa87-p384`. Kids are 32 hex
     /// characters. The comment is the one in the line.
     pub fn agent_key(&self) -> Result<AgentKey, String> {
         for kid in std::iter::once(&self.kid).chain(self.kid2.as_ref()) {
@@ -233,13 +235,13 @@ impl KeyConfig {
         let public = match self.kid2 {
             None if matches!(pk.key_data(), KeyData::Ed25519(_)) => Some(pk.key_data().clone()),
             None => None,
-            // Either name; served under both.
+            // ML-DSA-44: either name, served under both. Or ML-DSA-87 + P-384.
             Some(_) => crate::composite::normalise(pk.key_data()),
         };
         let Some(public) = public else {
             return Err(match self.kid2 {
                 None => format!("key {}: only ssh-ed25519 is supported (or a composite key with kid2)", self.kid),
-                Some(_) => format!("key {}: kid2 makes it a composite key; pubkey must be {}", self.kid, crate::composite::ALG),
+                Some(_) => format!("key {}: kid2 makes it a composite key; pubkey must be {} or {}", self.kid, crate::composite::ALG, crate::composite::ALG_P384),
             });
         };
         Ok(AgentKey {

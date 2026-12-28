@@ -53,11 +53,11 @@ enum Cmd {
     Pubkey {
         #[arg(long, env = "HEM_URL")]
         url: Option<String>,
-        /// Key ID (32 hex characters); of a composite key, the ML-DSA-44 half.
+        /// Key ID (32 hex characters); of a composite key, the ML-DSA half.
         #[arg(long)]
         kid: String,
-        /// A composite key's Ed25519 half (an Ed25519 key of its own): the
-        /// line is then `ssh-mldsa44-ed25519` (see docs/PQC-ANALYSIS.md).
+        /// A composite key's Ed25519 or P-384 half (a key of its own): the
+        /// line is then `ssh-mldsa44-ed25519` or `ssh-mldsa87-p384` (see docs/PQC-ANALYSIS.md).
         #[arg(long)]
         kid2: Option<String>,
     },
@@ -321,15 +321,15 @@ fn pqc_half(descr: &[u8]) -> Option<String> {
     (rest.get(32) == Some(&b':') && kid.bytes().all(|b| b.is_ascii_hexdigit())).then(|| kid.to_ascii_lowercase())
 }
 
-/// The HEM's SSH keys: classic Ed25519 ones and post-quantum ML-DSA-44 +
-/// Ed25519 pairs, the private half in the HEM (`PKEY` - an imported public
-/// key cannot sign). Without a token first (the HEM answers a prefix search
-/// of 6 bytes or more when `allow_keysearch` is on); refused, with a
-/// `keymgmt:search` token.
+/// The HEM's SSH keys: classic Ed25519 ones and post-quantum pairs (ML-DSA-44
+/// with Ed25519, ML-DSA-87 with P-384), the private half in the HEM (`PKEY` -
+/// an imported public key cannot sign). Without a token first (the HEM
+/// answers a prefix search of 6 bytes or more when `allow_keysearch` is on);
+/// refused, with a `keymgmt:search` token.
 async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
     let hem = Hem::new(&url(url_flag, cfg.as_ref())?, HemOptions::default())?;
     let mut tok: Option<String> = None;
-    for (prefix, key_type) in [(DESCR_CLASSIC, "ED25519"), (DESCR_PQC, "MLDSA44")] {
+    for (prefix, key_type) in [(DESCR_CLASSIC, "ED25519"), (DESCR_PQC, "MLDSA44"), (DESCR_PQC, "MLDSA87")] {
         let opts = || SearchOptions { key_type: Some(key_type.into()), ..Default::default() };
         let found = match hem.search_keys_all(tok.as_deref(), prefix, opts()).await {
             Err(e) if tok.is_none() && (e.status == 401 || e.status == 403) => {
@@ -348,7 +348,7 @@ async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
             match key_type {
                 "ED25519" => println!("{}  {}", k.kid, k.label),
                 _ => match k.description.as_deref().and_then(pqc_half) {
-                    Some(half) => println!("{}  {}  (post-quantum: --kid {} --kid2 {half})", k.kid, k.label, k.kid),
+                    Some(half) => println!("{}  {}  (post-quantum, {key_type}: --kid {} --kid2 {half})", k.kid, k.label, k.kid),
                     None => continue,
                 },
             }

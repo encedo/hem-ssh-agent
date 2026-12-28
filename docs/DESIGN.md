@@ -27,13 +27,14 @@ never leaves the HEM; the agent only forwards signing requests.
 5. **GUI reused, not new: encedo-wg-hsm's** (Go + Fyne; decided
    2026-11-21 over onchato's Tauri). A separate process in `gui/`; the agent
    stays headless and gets a control channel (below).
-6. **Key types: Ed25519 and post-quantum ML-DSA-44 + Ed25519.**
+6. **Key types: Ed25519 and post-quantum pairs.**
    `ssh-ed25519`: the HEM signs pure Ed25519 (`POST /api/crypto/exdsa/sign`,
    `alg: "Ed25519"`, RFC 8032), exactly what SSH needs.
    `ssh-mldsa44-ed25519` (OpenSSH 10.4+, `@openssh.com` in 10.4 / 10.5): two
    HEM keys, each signing the composite digest (`pqc/mldsa/sign` with a
    context, then `exdsa/sign`); `src/composite.rs`, [PQC-ANALYSIS.md](PQC-ANALYSIS.md).
-   ECDSA P-256 and `ssh-mldsa87-p384` later.
+   `ssh-mldsa87-p384` (OpenSSH 10.7+): the same with an ML-DSA-87 and a P-384
+   key (`SHA384WithECDSA`). ECDSA P-256 later.
 7. **MIT licence.**
 
 ## How it works
@@ -47,7 +48,7 @@ hem-ssh-agent  --- transport: unix socket | Windows named pipe | Pageant
         v
 HEM: GET  /api/keymgmt/get/<kid>      public key        (scope keymgmt:use:<kid>)
      POST /api/crypto/exdsa/sign      Ed25519 signature (scope keymgmt:use:<kid>)
-     POST /api/crypto/pqc/mldsa/sign  ML-DSA-44 signature, post-quantum keys
+     POST /api/crypto/pqc/mldsa/sign  ML-DSA signature, post-quantum keys
 ```
 
 Agent protocol messages handled:
@@ -218,14 +219,14 @@ for its SSH keys by description - without a token when the HEM allows it
 | Key | Description |
 |---|---|
 | classic, Ed25519 | `ETSSSH:<label>[,[<login>@]<host>[:<port>]]` |
-| post-quantum, ML-DSA-44 | `ETSSSH/<kid of the Ed25519 half>:<label>[,[<login>@]<host>[:<port>]]` |
-| its Ed25519 half | `ETSSSHsub:<kid of the ML-DSA-44 key>` |
+| post-quantum, ML-DSA-44 or ML-DSA-87 | `ETSSSH/<kid of the other half>:<label>[,[<login>@]<host>[:<port>]]` |
+| its other half, Ed25519 or P-384 | `ETSSSHsub:<kid of the ML-DSA key>` |
 
 The seventh byte tells the kind. `<address>` is the optional rest of an ssh
 address, `[login@]host[:port]`; the label takes no comma. The address is
 readable without a login, like the whole description: the person's choice,
 the window warns. Each kind is searched by its own prefix. The window
-makes a pair as: the half (`ETSSSHsub:`), the ML-DSA-44 key naming it, then
+makes a pair as: the half (`ETSSSHsub:`), the ML-DSA key naming it, then
 the half's link back (`keymgmt:gen` + `keymgmt:upd`). The person picks keys
 for up to 8 HEM keys (a pair takes two), their public keys are read with one
 `keymgmt:use:<kid>` token, and the window writes `chosen.toml` beside `config.toml` (the same
@@ -269,7 +270,7 @@ marks those that are not and offers *Remove missing*.
 ```
 src/agent.rs    HemAgent: the agent protocol answered from the HEM, lock / unlock,
                 password or phone tokens (no platform code)
-src/composite.rs  post-quantum keys: ssh-mldsa44-ed25519 from two HEM keys
+src/composite.rs  post-quantum keys (ssh-mldsa44-ed25519, ssh-mldsa87-p384) from two HEM keys
 src/note.rs     the note shown on the phone, read from the data to sign
 src/config.rs   config.toml
 src/control.rs  the GUI's control channel: framing, requests, snapshots

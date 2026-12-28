@@ -19,9 +19,9 @@ use crate::note::{computer_name, note, unlock_note};
 /// One SSH key served by the agent: its HEM key(s) and the public half.
 #[derive(Clone, Debug)]
 pub struct AgentKey {
-    /// The HEM key: Ed25519, or the ML-DSA-44 half of a composite key.
+    /// The HEM key: Ed25519, or the ML-DSA half of a composite key.
     pub kid: String,
-    /// A composite key's Ed25519 half (`src/composite.rs`); `None`: an
+    /// A composite key's Ed25519 or P-384 half (`src/composite.rs`); `None`: an
     /// Ed25519 key of its own.
     pub kid2: Option<String>,
     pub public: KeyData,
@@ -77,19 +77,32 @@ pub async fn load_key(hem: &Hem, token: &str, kid: &str) -> hem_sdk::Result<Agen
     Ok(AgentKey { kid: kid.to_owned(), kid2: None, public: KeyData::Ed25519(Ed25519PublicKey(pk)), comment: info.label })
 }
 
-/// Reads a composite key from the HEM: `kid` an ML-DSA-44 key, `kid2` an
-/// Ed25519 key of its own (`src/composite.rs`). The comment is `kid`'s label.
+/// Reads a composite key from the HEM: `kid` an ML-DSA-44 key and `kid2` an
+/// Ed25519 one, or ML-DSA-87 and P-384 (`src/composite.rs`); the type of `kid`
+/// says which. The comment is `kid`'s label.
 ///
 /// `token` needs `keymgmt:use:` for both (or `keymgmt:get`).
 pub async fn load_composite(hem: &Hem, token: &str, kid: &str, kid2: &str) -> hem_sdk::Result<AgentKey> {
     let dsa = hem.get_key_public_info(token, kid).await?;
-    if dsa.key_type != "MLDSA44" {
-        return Err(HemError::new("invalid_arg", format!("key {kid} is {}; a composite key needs MLDSA44", dsa.key_type)));
+    let half_type = match dsa.key_type.as_str() {
+        "MLDSA44" => "ED25519",
+        "MLDSA87" => "SECP384R1",
+        t => return Err(HemError::new("invalid_arg", format!("key {kid} is {t}; a composite key needs MLDSA44 or MLDSA87"))),
+    };
+    let half = hem.get_key_public_info(token, kid2).await?;
+    if half.key_type != half_type {
+        let e = format!("key {kid2} is {}; the {} key {kid} pairs with {half_type}", half.key_type, dsa.key_type);
+        return Err(HemError::new("invalid_arg", e));
     }
-    let ed = load_key(hem, token, kid2).await?;
-    let KeyData::Ed25519(Ed25519PublicKey(ed_pk)) = ed.public else { unreachable!("load_key returns Ed25519") };
-    let dsa_pk = dsa.pubkey.ok_or_else(|| HemError::new("bad_response", format!("key {kid}: no public key")))?;
-    let public = crate::composite::public_key(&dsa_pk, &ed_pk).map_err(|e| HemError::new("bad_response", e))?;
+    let pubkey = |pk: Option<Vec<u8>>, kid: &str| {
+        pk.ok_or_else(|| HemError::new("bad_response", format!("key {kid}: no public key")))
+    };
+    let (dsa_pk, half_pk) = (pubkey(dsa.pubkey, kid)?, pubkey(half.pubkey, kid2)?);
+    let public = match half_type {
+        "ED25519" => crate::composite::public_key(&dsa_pk, &half_pk),
+        _ => crate::composite::public_key_p384(&dsa_pk, &half_pk),
+    }
+    .map_err(|e| HemError::new("bad_response", e))?;
     Ok(AgentKey { kid: kid.to_owned(), kid2: Some(kid2.to_owned()), public, comment: dsa.label })
 }
 
@@ -761,7 +774,7 @@ impl Session for HemAgent {
             .keys
             .iter()
             .flat_map(|k| {
-                // A composite key under both names: each OpenSSH skips the one it does not know.
+                // An ML-DSA-44 key under both names: each OpenSSH skips the one it does not know.
                 let old = crate::composite::experimental(&k.public);
                 std::iter::once(k.public.clone())
                     .chain(old)
@@ -794,6 +807,9 @@ impl Session for HemAgent {
                 .exdsa_sign(&token, &key.kid, &req.data, SignOptions::default())
                 .await
                 .and_then(|s| Signature::new(Algorithm::Ed25519, s).map_err(|e| HemError::new("bad_response", e.to_string()))),
+            Some(kid2) if crate::composite::is_p384(&key.public) => {
+                sign_composite_p384(hem, &token, &key.kid, kid2, &req.data).await
+            }
             Some(kid2) => sign_composite(hem, &token, &key.kid, kid2, &req.data, experimental).await,
         };
         let sig = match sig {
@@ -829,7 +845,18 @@ impl Session for HemAgent {
     }
 }
 
-/// A composite key's signature: both HEM keys sign M' (`src/composite.rs`).
+/// An ML-DSA-87 + P-384 key's signature: both HEM keys sign M' (`src/composite.rs`).
+async fn sign_composite_p384(hem: &Hem, token: &str, kid: &str, kid2: &str, data: &[u8]) -> hem_sdk::Result<Signature> {
+    use crate::composite::{m_prime, signature_p384, LABEL_P384};
+    let m = m_prime(LABEL_P384, data);
+    let opts = MldsaOptions { ctx: Some(LABEL_P384.to_vec()), ..Default::default() };
+    let dsa = hem.mldsa_sign(token, kid, &m, opts).await?;
+    let opts = SignOptions { alg: "SHA384WithECDSA".into(), ..Default::default() };
+    let rs = hem.exdsa_sign(token, kid2, &m, opts).await?;
+    signature_p384(&dsa, &rs).map_err(|e| HemError::new("bad_response", e))
+}
+
+/// An ML-DSA-44 + Ed25519 key's signature: both HEM keys sign M' (`src/composite.rs`).
 async fn sign_composite(
     hem: &Hem,
     token: &str,
@@ -838,7 +865,7 @@ async fn sign_composite(
     data: &[u8],
     experimental: bool,
 ) -> hem_sdk::Result<Signature> {
-    let m = crate::composite::m_prime(data);
+    let m = crate::composite::m_prime(crate::composite::LABEL, data);
     let opts = MldsaOptions { ctx: Some(crate::composite::LABEL.to_vec()), ..Default::default() };
     let dsa = hem.mldsa_sign(token, kid, &m, opts).await?;
     let ed = hem.exdsa_sign(token, kid2, &m, SignOptions::default()).await?;

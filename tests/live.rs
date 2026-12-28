@@ -232,7 +232,7 @@ async fn composite_key_signs() {
     signature::Verifier::verify(&key.public, &data, &sig).expect("ssh-key's composite verifier accepts it");
     let (msig, esig) = sig.as_bytes().split_at(composite::MLDSA44_SIG);
 
-    let m = composite::m_prime(&data);
+    let m = composite::m_prime(composite::LABEL, &data);
     let enc = ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa44>::try_from(mldsa_pk).unwrap();
     let vk = ml_dsa::VerifyingKey::<ml_dsa::MlDsa44>::decode(&enc);
     let ms = ml_dsa::Signature::<ml_dsa::MlDsa44>::try_from(msig).unwrap();
@@ -247,4 +247,64 @@ async fn composite_key_signs() {
         .unwrap();
     assert_eq!(old_sig.algorithm().as_str(), composite::ALG_EXPERIMENTAL);
     assert_eq!(old_sig.as_bytes().len(), sig.as_bytes().len());
+}
+
+/// An `ssh-mldsa87-p384` key from two HEM keys, as `composite_key_signs`:
+/// listed once (one name), and
+/// the signature checked by ssh-key's verifier.
+#[tokio::test]
+async fn composite_p384_key_signs() {
+    use hem_ssh_agent::composite;
+    use hem_ssh_agent::load_composite;
+
+    let (Ok(url), Ok(password)) = (std::env::var("HEM_URL"), std::env::var("HEM_PASSWORD")) else {
+        eprintln!("skipped: HEM_URL and HEM_PASSWORD not set");
+        return;
+    };
+    let hem = Arc::new(Hem::new(&url, HemOptions::default()).unwrap());
+    let tok = hem
+        .authorize_password(Some(&password), ["keymgmt:search", "keymgmt:gen"], AuthOptions::default())
+        .await
+        .unwrap();
+    let mut kids = Vec::new();
+    for (descr, kind, mode, label) in [
+        (&b"hem-ssh-pqc87-test"[..], "MLDSA87", None, "hem-ssh-agent PQC 87 test"),
+        (&b"hem-ssh-pqc87-test-ec"[..], "SECP384R1", Some("ExDSA"), "hem-ssh-agent PQC 87 test (P-384 half)"),
+    ] {
+        let search = SearchOptions { key_type: Some(kind.into()), ..Default::default() };
+        let found = match hem.search_keys_all(&tok, descr, search).await {
+            Err(e) if e.status == 404 => Vec::new(),
+            r => r.unwrap(),
+        };
+        let kid = match found.into_iter().find(|k| k.key_type == kind) {
+            Some(k) => k.kid,
+            None => {
+                let opts = CreateOptions { descr: Some(descr.to_vec()), mode: mode.map(str::to_owned), ..Default::default() };
+                hem.create_key_pair(&tok, label, kind, opts).await.unwrap().kid
+            }
+        };
+        kids.push(kid);
+    }
+    let (kid, kid2) = (kids[0].clone(), kids[1].clone());
+    eprintln!("ssh-mldsa87-p384 test key: kid {kid}, kid2 {kid2}");
+
+    let tok = hem.authorize_password(None, key_scopes(&[&kid, &kid2]), AuthOptions::default()).await.unwrap();
+    let key = load_composite(&hem, &tok, &kid, &kid2).await.unwrap();
+    assert!(key.openssh().starts_with("ssh-mldsa87-p384 AAAA"));
+    let agent_hem = Arc::new(Hem::new(&url, HemOptions::default()).unwrap());
+    let mut agent = HemAgent::new(agent_hem, vec![key.clone()], Auth::Password { ttl: 60 });
+    agent.unlock(password.clone()).await.unwrap();
+    let ids = agent.request_identities().await.unwrap();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(ids[0].credential, PublicCredential::Key(key.public.clone()));
+
+    let data = b"hem-ssh-agent composite test: data to sign".repeat(8);
+    let started = std::time::Instant::now();
+    let sig = agent
+        .sign(SignRequest { credential: PublicCredential::Key(key.public.clone()), data: data.clone(), flags: 0 })
+        .await
+        .unwrap();
+    eprintln!("signed in {:?}", started.elapsed());
+    assert_eq!(sig.algorithm().as_str(), composite::ALG_P384);
+    signature::Verifier::verify(&key.public, &data, &sig).expect("ssh-key's composite verifier accepts it");
 }

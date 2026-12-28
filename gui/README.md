@@ -24,7 +24,7 @@ What it does:
     ssh uses the agent (the `IdentityAgent` line to copy if not), and
     Settings, Close, *Keys...*, Lock / Unlock.
   - **Keys...**: the HEM's SSH keys (Ed25519 and post-quantum
-    `ssh-mldsa44-ed25519` pairs, found by their descriptions, `descr.go`),
+    `ssh-mldsa44-ed25519` / `ssh-mldsa87-p384` pairs, found by their descriptions, `descr.go`),
     found without a login when the HEM allows it. Tick up to 8 HEM keys (a pair
     counts 2) and *Use*. The public keys are read with one token, written to
     `chosen.toml` beside `config.toml`, the agent reloads it and takes that

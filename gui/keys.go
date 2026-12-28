@@ -1,7 +1,7 @@
 package main
 
-// Keys...: the HEM's SSH keys (Ed25519 and post-quantum ML-DSA-44 +
-// Ed25519 pairs, descriptions as descr.go) are listed, the person picks up to
+// Keys...: the HEM's SSH keys (Ed25519 and post-quantum pairs,
+// descriptions as descr.go) are listed, the person picks up to
 // 8 HEM keys (a pair takes two),
 // and the choice goes to chosen.toml beside the agent's configuration - the
 // same url / [[key]] shape as the configuration (src/config.rs Chosen). The
@@ -41,17 +41,34 @@ const sshDescrPrefix = "ETSSSH"
 type hemKey struct {
 	KID   string
 	Label string
-	// PubKey: Ed25519, 32 bytes; ML-DSA-44 of a post-quantum pair, 1312.
+	// PubKey: Ed25519, 32 bytes; the ML-DSA key of a post-quantum pair.
 	// nil until read (an anonymous search has none).
 	PubKey []byte
-	// KID2 / PubKey2: the Ed25519 half of a post-quantum pair; "" for a
-	// classic key.
+	// KID2 / PubKey2: the other half of a post-quantum pair (a P-384 point
+	// uncompressed); "" for a classic key.
 	KID2    string
 	PubKey2 []byte
-	Addr    string // [login@]host[:port] from the description, "" when none
+	Scheme  *pqcScheme // of a pair; nil: ssh-mldsa44-ed25519 (scheme)
+	Addr    string     // [login@]host[:port] from the description, "" when none
 }
 
 func (k hemKey) pqc() bool { return k.KID2 != "" }
+
+// scheme: which composite key a pair is.
+func (k hemKey) scheme() *pqcScheme {
+	if k.Scheme == nil {
+		return pqc44
+	}
+	return k.Scheme
+}
+
+// typeName: OpenSSH's name of the key's type.
+func (k hemKey) typeName() string {
+	if k.pqc() {
+		return k.scheme().name
+	}
+	return "ssh-ed25519"
+}
 
 // kids: the HEM keys it signs with - one scope each in a token.
 func (k hemKey) kids() []string {
@@ -64,12 +81,12 @@ func (k hemKey) kids() []string {
 // read: whether its public keys are known.
 func (k hemKey) read() bool {
 	if k.pqc() {
-		return len(k.PubKey) == mldsa44PK && len(k.PubKey2) == ed25519.PublicKeySize
+		return len(k.PubKey) == k.scheme().dsaPK && len(k.PubKey2) == k.scheme().halfPK
 	}
 	return len(k.PubKey) == ed25519.PublicKeySize
 }
 
-// sshKey: the SSH public key; a post-quantum pair under OpenSSH 10.6's name,
+// sshKey: the SSH public key; an ML-DSA-44 pair under OpenSSH 10.6's name,
 // or with old under that of 10.4 / 10.5.
 func (k hemKey) sshKey(old bool) (ssh.PublicKey, error) {
 	if !k.read() {
@@ -78,11 +95,12 @@ func (k hemKey) sshKey(old bool) (ssh.PublicKey, error) {
 	if !k.pqc() {
 		return ssh.NewPublicKey(ed25519.PublicKey(k.PubKey))
 	}
-	name := pqcName
-	if old {
-		name = pqcNameOld
+	s := k.scheme()
+	name := s.name
+	if old && s.oldName != "" {
+		name = s.oldName
 	}
-	return compositeKey{name: name, key: append(slices.Clone(k.PubKey), k.PubKey2...)}, nil
+	return compositeKey{name: name, key: s.blob(k.PubKey, k.PubKey2)}, nil
 }
 
 var (
@@ -136,7 +154,7 @@ func (k *keySession) token(ctx context.Context, scopes []string, what string) (s
 }
 
 // search finds the HEM's SSH keys: the classic ones (descrClassic, Ed25519)
-// and the post-quantum pairs (descrPQC, ML-DSA-44; the half is read by
+// and the post-quantum pairs (descrPQC, ML-DSA; the half is read by
 // complete). Without a token first (the device answers a prefix search of 6
 // bytes or more when allow_keysearch is on); refused, with a keymgmt:search
 // token. The private half in the HEM only (PKEY: an imported public key
@@ -145,7 +163,8 @@ func (k *keySession) search(ctx context.Context) ([]hemKey, error) {
 	kinds := []struct {
 		prefix, typ string
 		kind        byte
-	}{{descrClassic, "ED25519", ':'}, {descrPQC, "MLDSA44", '/'}}
+		scheme      *pqcScheme
+	}{{descrClassic, "ED25519", ':', nil}, {descrPQC, pqc44.dsaType, '/', pqc44}, {descrPQC, pqc87.dsaType, '/', pqc87}}
 	var tok string
 	var keys []hemKey
 	for _, kind := range kinds {
@@ -170,8 +189,8 @@ func (k *keySession) search(ctx context.Context) ([]hemKey, error) {
 			if e.Type != kind.typ || !slices.Contains(e.Flags, "PKEY") || d.kind != kind.kind {
 				continue
 			}
-			key := hemKey{KID: strings.ToLower(e.KID), Label: e.Label, KID2: d.kid2, Addr: d.addr}
-			if (d.kind == ':' && len(e.PubKey) == ed25519.PublicKeySize) || (d.kind == '/' && len(e.PubKey) == mldsa44PK) {
+			key := hemKey{KID: strings.ToLower(e.KID), Label: e.Label, KID2: d.kid2, Addr: d.addr, Scheme: kind.scheme}
+			if (d.kind == ':' && len(e.PubKey) == ed25519.PublicKeySize) || (d.kind == '/' && len(e.PubKey) == kind.scheme.dsaPK) {
 				key.PubKey = e.PubKey
 			}
 			keys = append(keys, key)
@@ -294,18 +313,31 @@ func (k *keySession) complete(ctx context.Context, keys []hemKey) (string, error
 		}
 		size := ed25519.PublicKeySize
 		if keys[i].pqc() {
-			size = mldsa44PK
+			size = keys[i].scheme().dsaPK
 		}
 		if keys[i].PubKey, err = k.pubKey(ctx, tok, keys[i].KID, size); err != nil {
 			return "", err
 		}
 		if keys[i].pqc() {
-			if keys[i].PubKey2, err = k.pubKey(ctx, tok, keys[i].KID2, ed25519.PublicKeySize); err != nil {
-				return "", fmt.Errorf("the Ed25519 half of %q: %w", keys[i].Label, err)
+			if keys[i].PubKey2, err = k.halfPubKey(ctx, tok, keys[i]); err != nil {
+				return "", fmt.Errorf("the %s half of %q: %w", keys[i].scheme().halfName, keys[i].Label, err)
 			}
 		}
 	}
 	return tok, nil
+}
+
+// halfPubKey: the public key of a pair's half as SSH carries it - a P-384
+// one comes compressed from the HEM.
+func (k *keySession) halfPubKey(ctx context.Context, tok string, key hemKey) ([]byte, error) {
+	if key.scheme() != pqc87 {
+		return k.pubKey(ctx, tok, key.KID2, key.scheme().halfPK)
+	}
+	b, err := k.pubKey(ctx, tok, key.KID2, 49)
+	if err != nil {
+		return nil, err
+	}
+	return expandP384(b)
 }
 
 func (k *keySession) pubKey(ctx context.Context, tok, kid string, size int) ([]byte, error) {
@@ -321,12 +353,12 @@ func (k *keySession) pubKey(ctx context.Context, tok, kid string, size int) ([]b
 
 // create makes an SSH key in the HEM, its description one the search finds
 // (descr.go); the public keys are read by complete. Classic: one Ed25519 key,
-// a keymgmt:gen token. Post-quantum: the Ed25519 half first (descrSub, not
-// listed as a key of its own), then the ML-DSA-44 key linking to it, then the
-// half's link back (keymgmt:upd). Without the link back the pair still
-// works: the ML-DSA-44 key names its half.
-func (k *keySession) create(ctx context.Context, label, addr string, pqc bool) (hemKey, error) {
-	if !pqc {
+// a keymgmt:gen token. Post-quantum (s, nil for classic): the half first
+// (descrSub, not listed as a key of its own), then the ML-DSA key linking to
+// it, then the half's link back (keymgmt:upd). Without the link back the pair
+// still works: the ML-DSA key names its half.
+func (k *keySession) create(ctx context.Context, label, addr string, s *pqcScheme) (hemKey, error) {
+	if s == nil {
 		tok, err := k.token(ctx, []string{"keymgmt:gen"}, "new key · "+label)
 		if err != nil {
 			return hemKey{}, err
@@ -341,17 +373,17 @@ func (k *keySession) create(ctx context.Context, label, addr string, pqc bool) (
 	if err != nil {
 		return hemKey{}, err
 	}
-	half, err := k.c.CreateKey(ctx, tok, halfLabel(label), "ED25519", []byte(descrSub), "")
+	half, err := k.c.CreateKey(ctx, tok, halfLabel(label, s), s.halfType, []byte(descrSub), s.halfMode)
 	if err != nil {
 		return hemKey{}, err
 	}
 	half = strings.ToLower(half)
-	kid, err := k.c.CreateKey(ctx, tok, label, "MLDSA44", pqcDescr(half, label, addr), "")
+	kid, err := k.c.CreateKey(ctx, tok, label, s.dsaType, pqcDescr(half, label, addr), "")
 	if err != nil {
-		return hemKey{}, fmt.Errorf("the ML-DSA-44 key (its Ed25519 half %s is made): %w", half, err)
+		return hemKey{}, fmt.Errorf("the %s key (its %s half %s is made): %w", s.dsaName, s.halfName, half, err)
 	}
 	kid = strings.ToLower(kid)
-	key := hemKey{KID: kid, Label: label, KID2: half, Addr: addr}
+	key := hemKey{KID: kid, Label: label, KID2: half, Addr: addr, Scheme: s}
 	if err := k.c.UpdateKey(ctx, tok, half, "", subDescr(kid)); err != nil {
 		return key, fmt.Errorf("%w: %v", errNoLinkBack, err)
 	}
@@ -374,14 +406,14 @@ func (k *keySession) update(ctx context.Context, key hemKey, label, addr string)
 		return err
 	}
 	if key.pqc() && label != key.Label {
-		if err := k.c.UpdateKey(ctx, tok, key.KID2, halfLabel(label), nil); err != nil {
+		if err := k.c.UpdateKey(ctx, tok, key.KID2, halfLabel(label, key.scheme()), nil); err != nil {
 			log.Printf("hem-ssh-agent-gui: the label of %s's half: %v", key.KID, err)
 		}
 	}
 	return nil
 }
 
-// remove deletes a key from the HEM, a pair's ML-DSA-44 key first (a half
+// remove deletes a key from the HEM, a pair's ML-DSA key first (a half
 // left alone is no SSH key), with a keymgmt:del token.
 func (k *keySession) remove(ctx context.Context, key hemKey) error {
 	tok, err := k.token(ctx, []string{"keymgmt:del"}, "delete key · "+key.Label)
@@ -412,11 +444,11 @@ func phoneNote(what string) string {
 }
 
 // errNoLinkBack: the pair is made and works; its half does not name it.
-var errNoLinkBack = errors.New("the pair is made, but its Ed25519 half was not linked back")
+var errNoLinkBack = errors.New("the pair is made, but its second half was not linked back")
 
-// halfLabel: the label of a pair's Ed25519 half, as Encedo Manager lists it.
-func halfLabel(label string) string {
-	const tail = " (Ed25519 half)"
+// halfLabel: the label of a pair's other half, as Encedo Manager lists it.
+func halfLabel(label string, s *pqcScheme) string {
+	tail := " (" + s.halfName + " half)"
 	if len(label)+len(tail) > maxLabel {
 		return label
 	}
@@ -463,7 +495,7 @@ func opensshLine(k hemKey) (string, error) {
 	return opensshLineAs(k, false)
 }
 
-// opensshLineAs: with old, a post-quantum pair under OpenSSH 10.4 / 10.5's
+// opensshLineAs: with old, an ML-DSA-44 pair under OpenSSH 10.4 / 10.5's
 // name.
 func opensshLineAs(k hemKey, old bool) (string, error) {
 	pub, err := k.sshKey(old)
