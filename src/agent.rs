@@ -815,7 +815,7 @@ impl Session for HemAgent {
         let sig = match sig {
             Ok(s) => s,
             Err(e) => {
-                self.record(&what, "failed").await;
+                self.record(&what, outcome(&e)).await;
                 return Err(failed(&name, "sign", e));
             }
         };
@@ -876,9 +876,10 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// `Last::result` for a token that could not be had.
+/// `Last::result` for a token or a signature that could not be had.
 fn outcome(e: &HemError) -> &'static str {
     match e.code.as_str() {
+        "network" if no_route(e) => "no_route",
         "denied" => "denied",
         "timeout" => "timeout",
         // A Lock ended the wait; password mode: locked, no password given.
@@ -887,7 +888,36 @@ fn outcome(e: &HemError) -> &'static str {
     }
 }
 
+/// macOS: no route to the HEM. The system answers so at once when it keeps
+/// this program from the local network (Privacy & Security > Local Network),
+/// and also for a HEM that is not there: the window names both.
+fn no_route(e: &HemError) -> bool {
+    #[cfg(target_os = "macos")]
+    return e.os_error == Some(libc::EHOSTUNREACH);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = e;
+        false
+    }
+}
+
 fn failed(kid: &str, step: &str, e: HemError) -> AgentError {
     log::warn!("sign: {kid}: {step} failed: {} ({e})", e.code);
     AgentError::other(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outcome_names_no_route_on_macos_only() {
+        let mut e = HemError::new("network", "x");
+        assert_eq!(outcome(&e), "failed");
+        e.os_error = Some(65); // EHOSTUNREACH on macOS
+        assert_eq!(outcome(&e), if cfg!(target_os = "macos") { "no_route" } else { "failed" });
+        e.os_error = Some(61); // ECONNREFUSED on macOS
+        assert_eq!(outcome(&e), "failed");
+        assert_eq!(outcome(&HemError::new("denied", "x")), "denied");
+    }
 }

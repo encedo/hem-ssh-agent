@@ -3,7 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
+	"os"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,6 +74,25 @@ func TestCurrentDropsAnExpiredToken(t *testing.T) {
 	live := Status{State: "ready", Auth: "password", ExpiresAt: time.Now().Unix() + 60}
 	if got := current(live); got.ExpiresAt != live.ExpiresAt || got.State != "ready" {
 		t.Errorf("a live token changed: %+v", got)
+	}
+}
+
+// "No route" on macOS names Local Network; elsewhere, and for another cause,
+// the HEM just did not answer.
+func TestHumanErrorNoRoute(t *testing.T) {
+	const plain = "The HEM did not answer. Check the network and the address."
+	want := plain
+	if runtime.GOOS == "darwin" {
+		want = noRouteShort
+	}
+	dial := func(e syscall.Errno) error {
+		return fmt.Errorf("x: %w", &hem.HemError{Code: "network", Err: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", e)}})
+	}
+	if got := humanError(dial(syscall.EHOSTUNREACH)); got != want {
+		t.Errorf("no route: %q", got)
+	}
+	if got := humanError(dial(syscall.ECONNREFUSED)); got != plain {
+		t.Errorf("refused: %q", got)
 	}
 }
 

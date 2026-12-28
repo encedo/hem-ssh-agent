@@ -64,6 +64,18 @@ func TestRenderPages(t *testing.T) {
 	u.last.State, u.last.ExpiresAt, u.last.Source = "locked", 0, ""
 	u.renderWindow()
 	shot("status-locked")
+	u.last.Last = &Last{Note: "SSH Agent · ssh login as ubuntu · test2 · Macmini", Result: "no_route"}
+	u.renderWindow()
+	// The real driver lays out again once wrapped text knows its height.
+	u.win.Resize(fyne.NewSize(winW+1, winH))
+	u.win.Resize(fyne.NewSize(winW, winH))
+	shot("status-no-route")
+	u.last.Last = nil
+	u.go2(pageKeys)
+	u.hemKeys, u.message = []hemKey{}, "Keys not listed: "+noRouteShort
+	u.renderWindow()
+	shot("keys-no-route")
+	u.message = ""
 	u.go2(pageSettings)
 	// The message sits beside the buttons: the page keeps its height.
 	u.message = "Saved."

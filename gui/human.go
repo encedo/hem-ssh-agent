@@ -8,6 +8,8 @@ package main
 import (
 	"errors"
 	"log"
+	"runtime"
+	"syscall"
 
 	hem "github.com/encedo/hem-sdk-go"
 )
@@ -27,6 +29,19 @@ func (e *controlError) Unwrap() error { return e.err }
 type agentRefused struct{ kind, msg string }
 
 func (e *agentRefused) Error() string { return "the agent refused: " + e.msg }
+
+// noRouteHelp: macOS answers "no route to host" at once when it keeps an app
+// from the local network, and the same for a HEM that is not there; which of
+// the two it is cannot be told, so both are named.
+const noRouteHelp = "No route to the HEM. If it is connected, allow HEM SSH agent in System Settings > Privacy & Security > Local Network, then try again."
+
+// noRouteShort: the same for the page's message, which has one line.
+const noRouteShort = "macOS may be blocking Local Network."
+
+// noRoute: err is that answer (macOS only).
+func noRoute(err error) bool {
+	return runtime.GOOS == "darwin" && errors.Is(err, syscall.EHOSTUNREACH)
+}
 
 func humanError(err error) string {
 	log.Printf("hem-ssh-agent-gui: %v", err)
@@ -50,6 +65,8 @@ func humanError(err error) string {
 			return "The HEM needs the password again."
 		case he.Status == 401:
 			return "Wrong password - check it and try again."
+		case he.Code == "network" && noRoute(he):
+			return noRouteShort
 		case he.Code == "network" || he.Code == "timeout" || he.Code == "aborted":
 			return "The HEM did not answer. Check the network and the address."
 		}

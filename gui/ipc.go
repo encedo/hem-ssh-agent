@@ -126,7 +126,7 @@ func canUnlock(s Status) bool {
 
 type Last struct {
 	Note   string `json:"note"`
-	Result string `json:"result"` // signed | unlocked | denied | timeout | locked | failed
+	Result string `json:"result"` // signed | unlocked | denied | timeout | locked | no_route | failed
 	At     int64  `json:"at"`
 }
 

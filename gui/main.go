@@ -540,6 +540,8 @@ func (u *ui) notifyResult(l Last, waited *Pending) {
 		u.notify("No password given in time", l.Note)
 	case l.Result == "timeout":
 		u.notify("No answer from the phone", l.Note)
+	case l.Result == "no_route":
+		u.notify("Not signed", l.Note+"\n"+noRouteHelp)
 	case l.Result == "locked":
 		u.notify("Locked - not signed", l.Note+"\nUnlock from the tray icon.")
 	default:

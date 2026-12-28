@@ -151,6 +151,7 @@ the token), `source` (with `expires_at`: where the token came from, `phone` or
 phone until Lock), `pending` (the note on the phone, since when, and `password`
 once *Use password* was chosen), `last` (the
 last sign's note, `signed` / `unlocked` / `denied` / `timeout` / `locked` /
+`no_route` (macOS: the HEM is not there or Local Network is not allowed) /
 `failed`, and when), `url_fixed` / `keys_fixed` (the configuration names
 them: the window shows them and does not change them), `chosen` (where the
 window writes its choice). A whole snapshot every time, never a delta.

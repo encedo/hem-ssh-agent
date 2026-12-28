@@ -248,8 +248,9 @@ fn is_zero(n: &i64) -> bool {
 pub struct Last {
     pub note: String,
     /// `signed`, `unlocked` (Approve on phone approved), `denied` (refused on
-    /// the phone), `timeout` (no answer), `locked` (no token, password mode)
-    /// or `failed`.
+    /// the phone), `timeout` (no answer), `locked` (no token, password mode),
+    /// `no_route` (macOS: the HEM is not there, or the system keeps this
+    /// program from the local network) or `failed`.
     pub result: String,
     /// Unix seconds.
     pub at: i64,

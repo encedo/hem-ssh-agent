@@ -544,6 +544,11 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 	if seen && s.URL != "" {
 		body.Add(muted(host(s.URL)))
 	}
+	if seen && s.Last != nil && s.Last.Result == "no_route" { // until something works
+		l := wrapped(widget.NewLabel(noRouteHelp))
+		l.Importance = widget.DangerImportance
+		body.Add(l)
+	}
 	if seen && len(s.Keys) > 0 {
 		u.checkKeys(s)
 		keys := container.NewVBox()
