@@ -2,8 +2,8 @@
 //! ML-DSA-44 + Ed25519 and ML-DSA-87 + ECDSA P-384.
 //!
 //! ML-DSA-44 + Ed25519 is OpenSSH's `ssh-mldsa-eddsa.c`
-//! (draft-ietf-sshm-composite-sigs-01, combiner of
-//! draft-ietf-lamps-pq-composite-sigs-18):
+//! (draft-ietf-sshm-composite-sigs-04, combiner of
+//! RFC 10073):
 //!
 //! - public key: `string ALG`, `string (mldsa44_pk[1312] || ed25519_pk[32])`
 //! - signature:  `string ALG`, `string (mldsa44_sig[2420] || ed25519_sig[64])`
@@ -289,5 +289,75 @@ mod tests {
             assert!(key.verify(b"other data", &sig).is_err());
         }
         assert!(signature_p384(&[0; 10], &[0; 96]).is_err());
+    }
+
+    /// The message the draft's example signatures are over.
+    const VECTOR_MESSAGE: &[u8] = b"Was I sleeping, while the others suffered?";
+
+    /// An SSH blob's `string`, and what follows it.
+    fn string(b: &[u8]) -> (&[u8], &[u8]) {
+        let (n, rest) = b.split_at(4);
+        rest.split_at(u32::from_be_bytes(n.try_into().unwrap()) as usize)
+    }
+
+    /// draft-ietf-sshm-composite-sigs-04, ssh-mldsa44-ed25519: the key and
+    /// the signature put together from their halves are the draft's bytes,
+    /// and each half verifies over our `M'`.
+    #[test]
+    fn draft_vector_mldsa44_ed25519() {
+        use ml_dsa::{MlDsa44, Signature as MlSignature, VerifyingKey};
+
+        let blob = include_bytes!("../tests/vectors/ssh-mldsa44-ed25519.pub.bin");
+        let (pk, ed_pk) = string(string(blob).1).0.split_at(MLDSA44_PK);
+        let key = public_key(pk, ed_pk).unwrap();
+        assert_eq!(PublicKey::new(key.clone(), "").to_bytes().unwrap(), blob);
+
+        let blob = include_bytes!("../tests/vectors/ssh-mldsa44-ed25519.sig.bin");
+        let (msig, esig) = string(string(blob).1).0.split_at(MLDSA44_SIG);
+        let sig = signature(msig, esig, false).unwrap();
+        assert_eq!(ssh_key::encoding::Encode::encode_vec(&sig).unwrap(), blob);
+
+        let m = m_prime(LABEL, VECTOR_MESSAGE);
+        let vk = VerifyingKey::<MlDsa44>::decode(pk.try_into().unwrap());
+        assert!(vk.verify_with_context(&m, LABEL, &MlSignature::try_from(msig).unwrap()));
+        let ed = ed25519_dalek::VerifyingKey::from_bytes(ed_pk.try_into().unwrap()).unwrap();
+        ed.verify_strict(&m, &ed25519_dalek::Signature::from_slice(esig).unwrap()).unwrap();
+
+        signature::Verifier::verify(&key, VECTOR_MESSAGE, &sig).unwrap();
+        assert!(signature::Verifier::verify(&key, b"other", &sig).is_err());
+    }
+
+    /// The same for ssh-mldsa87-p384, from what the HEM gives: a compressed
+    /// point, and r and s of 48 bytes each.
+    #[test]
+    fn draft_vector_mldsa87_p384() {
+        use ml_dsa::{MlDsa87, Signature as MlSignature, VerifyingKey};
+        use p384::ecdsa::signature::Verifier as _;
+
+        let blob = include_bytes!("../tests/vectors/ssh-mldsa87-p384.pub.bin");
+        let (pk, q) = string(string(blob).1).0.split_at(MLDSA87_PK);
+        let ec = p384::PublicKey::from_sec1_bytes(string(q).0).unwrap();
+        let key = public_key_p384(pk, ec.to_sec1_point(true).as_bytes()).unwrap();
+        assert_eq!(PublicKey::new(key.clone(), "").to_bytes().unwrap(), blob);
+
+        let blob = include_bytes!("../tests/vectors/ssh-mldsa87-p384.sig.bin");
+        let (msig, rest) = string(string(blob).1).0.split_at(MLDSA87_SIG);
+        let (r, rest) = string(rest);
+        let mut rs = [0u8; P384_SIG];
+        for (n, end) in [(r, 48), (string(rest).0, 96)] {
+            let n = n.strip_prefix(&[0]).unwrap_or(n);
+            rs[end - n.len()..end].copy_from_slice(n);
+        }
+        let sig = signature_p384(msig, &rs).unwrap();
+        assert_eq!(ssh_key::encoding::Encode::encode_vec(&sig).unwrap(), blob);
+
+        let m = m_prime(LABEL_P384, VECTOR_MESSAGE);
+        let vk = VerifyingKey::<MlDsa87>::decode(pk.try_into().unwrap());
+        assert!(vk.verify_with_context(&m, LABEL_P384, &MlSignature::try_from(msig).unwrap()));
+        let ec = p384::ecdsa::VerifyingKey::from(&ec);
+        ec.verify(&m, &p384::ecdsa::Signature::from_slice(&rs).unwrap()).unwrap(); // SHA-384
+
+        signature::Verifier::verify(&key, VECTOR_MESSAGE, &sig).unwrap();
+        assert!(signature::Verifier::verify(&key, b"other", &sig).is_err());
     }
 }
