@@ -179,7 +179,12 @@ on Quit. Still only tokens cross the channel.
 at its start, the window runs the agent beside it (`hem-ssh-agentw.exe run`
 on Windows, `hem-ssh-agent run --log-file ...` on unix; `-config` is passed
 on), detached, so the agent outlives the window; later a tray item does it
-again. `-no-start` turns it off. `install` (Windows) puts the window in the
+again. macOS judges the agent's local network connections by the window that
+started it and refuses them once that window has quit ("no route", whatever
+Settings say): a new window replaces such an agent (`gui/orphan_darwin.go`) -
+at once when it holds no token or is another build (an update), otherwise at
+its first `no_route`.
+`-no-start` turns it off. `install` (Windows) puts the window in the
 Run key when it sits next to `hem-ssh-agent.exe`, else the agent; Linux
 and macOS log on through `gui/linux` (XDG autostart) and `gui/macos`
 (LaunchAgent).

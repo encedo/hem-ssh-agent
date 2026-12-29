@@ -33,10 +33,10 @@ func (e *agentRefused) Error() string { return "the agent refused: " + e.msg }
 // noRouteHelp: macOS answers "no route to host" at once when it keeps an app
 // from the local network, and the same for a HEM that is not there; which of
 // the two it is cannot be told, so both are named.
-const noRouteHelp = "No route to the HEM. If it is connected, allow HEM SSH agent in System Settings > Privacy & Security > Local Network, then try again."
+const noRouteHelp = "Cannot reach the HEM. Check that it is connected, and that Local Network is on for HEM SSH agent (System Settings > Privacy & Security)."
 
 // noRouteShort: the same for the page's message, which has one line.
-const noRouteShort = "macOS may be blocking Local Network."
+const noRouteShort = "No route to the HEM - is Local Network on?"
 
 // noRoute: err is that answer (macOS only).
 func noRoute(err error) bool {

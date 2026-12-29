@@ -503,7 +503,7 @@ impl HemAgent {
         let mut st = self.state.lock().await;
         sv.forget();
         st.token = None;
-        if let Err(e) = hem.hem_checkin().await {
+        if let Err(e) = checkin(hem).await {
             log::warn!("check-in failed, logging in without it: {} ({e})", e.code);
         }
         let opts = AuthOptions { exp_seconds: ttl, remember: true, ctx: None };
@@ -622,7 +622,7 @@ impl HemAgent {
             // The session secret is kept (ssh-add -X, run --login): password
             // mode, or remote mode whose password was chosen until Lock.
             Auth::Password { ttl } | Auth::Remote { password: Some(ttl), .. } if st.unlocked => {
-                if let Err(e) = hem.hem_checkin().await {
+                if let Err(e) = checkin(hem).await {
                     log::warn!("check-in failed, logging in without it: {} ({e})", e.code);
                 }
                 let opts = AuthOptions { exp_seconds: *ttl, remember: true, ctx: None };
@@ -685,7 +685,7 @@ impl HemAgent {
             self.publish(&st);
         }
         let mut phone = Box::pin(async {
-            hem.hem_checkin().await?;
+            checkin(hem).await?;
             let opts = RemoteOptions { require: uv, note: Some(note), poll_timeout: timeout, ttl, ..Default::default() };
             hem.authorize_remote(sv.scopes.clone(), opts).await
         });
@@ -899,6 +899,20 @@ fn no_route(e: &HemError) -> bool {
     {
         let _ = e;
         false
+    }
+}
+
+/// The check-in, the first call of every login. macOS may refuse an updated
+/// program its first connection and set that right by itself at once (it
+/// still had the old one's UUID): no route is tried once more.
+async fn checkin(hem: &Hem) -> hem_sdk::Result<()> {
+    match hem.hem_checkin().await {
+        Err(e) if no_route(&e) => {
+            log::info!("check-in: no route to the HEM, once more");
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            hem.hem_checkin().await.map(drop)
+        }
+        r => r.map(drop),
     }
 }
 

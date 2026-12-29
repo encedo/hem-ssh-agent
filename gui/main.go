@@ -105,6 +105,7 @@ type ui struct {
 	timer     *time.Timer
 	failing   bool
 	handOver  sync.Mutex // a token hand-over and Lock never interleave
+	replacing sync.Mutex // one replaceOrphan at a time
 	// expiry draws the state again when the token runs out: the agent sends no
 	// snapshot then (UI goroutine only).
 	expiry *time.Timer
@@ -278,6 +279,10 @@ func (u *ui) follow() {
 		var ar *agentRefused
 		if errors.As(err, &ar) && ar.kind == "build" {
 			log.Printf("hem-ssh-agent-gui: watch: %v", err)
+			if u.replaceOrphan() { // the app was updated (macOS)
+				time.Sleep(time.Second)
+				continue
+			}
 			msg = "the window and the agent are different versions - update both"
 		} else if err != nil && !isDialError(err) {
 			log.Printf("hem-ssh-agent-gui: watch: %v", err)
@@ -358,6 +363,9 @@ func (u *ui) apply(s Status) {
 	u.mu.Unlock()
 
 	remembering := u.keepUp(prev, had, s)
+	if !had && s.ExpiresAt == 0 && !s.Kept && s.Pending == nil {
+		go u.replaceOrphan() // nothing to lose: before a sign fails (macOS)
+	}
 	if had {
 		switch {
 		case s.Pending != nil && (prev.Pending == nil || prev.Pending.Since != s.Pending.Since):
@@ -367,7 +375,20 @@ func (u *ui) apply(s Status) {
 				u.notify("Approve on your phone", s.Pending.Note)
 			}
 		case s.Last != nil && (prev.Last == nil || *prev.Last != *s.Last):
-			u.notifyResult(*s.Last, prev.Pending)
+			if last, waited := *s.Last, prev.Pending; last.Result == "no_route" {
+				go func() {
+					again := u.replaceOrphan()
+					u.do(func() {
+						if again {
+							u.notify("Not signed - try again", last.Note+"\nThe agent was restarted to reach the HEM.")
+							return
+						}
+						u.notifyResult(last, waited)
+					})
+				}()
+			} else {
+				u.notifyResult(last, waited)
+			}
 		case prev.State != "locked" && s.State == "locked" && s.Auth == "password" && !remembering:
 			u.notify("Locked", "The token has expired or the agent was locked. Unlock to sign again.")
 		}
