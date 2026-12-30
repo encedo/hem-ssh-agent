@@ -10,12 +10,16 @@ name: Build
 # cell, so both halves carry one stamp (<version>+<commit>) and accept each
 # other.
 #
-# Each cell builds two bundles; the artifacts job gathers them into two
-# artifacts for the run:
+# The packages are Encedo Bridge's kinds (owner, 2026-12-30). The run leaves
+# three artifacts:
 #
-#   hem-ssh-agent-gui: hem-ssh-agent-<version>-<os>-<arch>.zip|.tar.gz      agent + window + installer
-#                      hem-ssh-agent_<debver>_<arch>.deb                    the same, packaged (Linux)
-#   hem-ssh-agent-cli: hem-ssh-agent-cli-<version>-<os>-<arch>.zip|.tar.gz  the command line alone
+#   hem-ssh-agent-gui: agent + window, as hem-ssh-agent-<version>-
+#                      macos-arm64.dmg, windows-<arch>-setup.exe,
+#                      linux-<arch>.deb, linux-<arch>.rpm
+#   hem-ssh-agent-cli: hem-ssh-agent-cli-<version>-<os>-<arch>.zip|.tar.gz, the command line alone
+#   hem-ssh-agent-windows-programs: what the setup.exe are made from, for release.yml to sign
+#
+# Then each package is installed, tried and removed on its own system.
 #
 # Not run on its own: ci.yml calls it on every push.
 on:
@@ -38,9 +42,10 @@ jobs:
       matrix:
         # native: the cell runs what it builds, so it also tests it.
         include:
-          - { os: linux,   arch: amd64, runner: ubuntu-24.04,     native: true }
+          # The older Ubuntu: a program built against its glibc also runs on newer systems.
+          - { os: linux,   arch: amd64, runner: ubuntu-22.04,     native: true }
           # Free arm64 Linux runners for public repositories.
-          - { os: linux,   arch: arm64, runner: ubuntu-24.04-arm, native: true }
+          - { os: linux,   arch: arm64, runner: ubuntu-22.04-arm, native: true }
           - { os: macos,   arch: arm64, runner: macos-latest,     native: true }
           - { os: windows, arch: amd64, runner: windows-latest,   native: true }
           - { os: windows, arch: arm64, runner: windows-11-arm,   native: true }
@@ -85,7 +90,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc pkg-config \
-            libgl1-mesa-dev xorg-dev libxxf86vm-dev \
+            libgl1-mesa-dev libegl1-mesa-dev xorg-dev libxxf86vm-dev \
             libwayland-dev libxkbcommon-dev wayland-protocols
 
       # From encedo-wg-hsm: the Windows ARM runner image has only x86 and x64
@@ -172,11 +177,12 @@ jobs:
         if: inputs.package
         uses: actions/upload-artifact@v7
         with:
-          name: part-gui-${{ matrix.os }}-${{ matrix.arch }}
+          name: ${{ matrix.os == 'windows' && 'part-programs' || 'part-gui' }}-${{ matrix.os }}-${{ matrix.arch }}
           path: |
-            target/dist/*.zip
-            target/dist/*.tar.gz
+            target/dist/*.dmg
             target/dist/*.deb
+            target/dist/*.rpm
+            target/dist/hem-ssh-agent-*-windows-*.zip
             !target/dist/hem-ssh-agent-cli-*
           if-no-files-found: error
           retention-days: 1
@@ -192,13 +198,49 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Two artifacts for the whole run, whatever cells built: hem-ssh-agent-gui
-  # (agent + window + installer, every platform) and hem-ssh-agent-cli (the
-  # command line alone, every platform). Runs when a cell failed too, so the
-  # others' bundles are still there to test.
+  # The Windows installers, on Linux: NSIS is one apt package there, for both
+  # architectures. Runs when a cell failed too, for the Windows cells that did
+  # not.
+  setup:
+    name: windows installers
+    needs: build
+    if: ${{ !cancelled() && inputs.package }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: NSIS
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis unzip
+      - name: Download the programs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: part-programs-*
+          path: in
+          merge-multiple: true
+      - name: Make the installers
+        run: |
+          set -eu
+          mkdir work out
+          for z in in/*-windows-*.zip; do
+            # PowerShell 5.1 zips with backslashes: unzip warns (exit 1) and goes on.
+            unzip -q "$z" -d work || [ $? -eq 1 ]
+            n=$(basename "$z" .zip)
+            gui/windows/setup.sh "${n##*-}" "work/$n" out
+          done
+          ls -l out
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: part-gui-windows-setup
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The run's artifacts, whatever cells built. Runs when a cell failed too, so
+  # the others' packages are still there to test.
   artifacts:
     name: artifacts
-    needs: build
+    needs: [build, setup]
     if: ${{ !cancelled() && inputs.package }}
     runs-on: ubuntu-24.04
     steps:
@@ -217,3 +259,90 @@ jobs:
           pattern: part-cli-*
           delete-merged: true
           retention-days: 7
+
+      - name: hem-ssh-agent-windows-programs
+        uses: actions/upload-artifact/merge@v7
+        with:
+          name: hem-ssh-agent-windows-programs
+          pattern: part-programs-*
+          delete-merged: true
+          retention-days: 7
+
+  # Installed as a person would, asked for its version, and removed again
+  # (Encedo Bridge's build.yml).
+  try:
+    name: install on ${{ matrix.os }}-${{ matrix.arch }}
+    needs: artifacts
+    if: ${{ inputs.package }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux,   arch: amd64, runner: ubuntu-24.04 }
+          - { os: linux,   arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: macos,   arch: arm64, runner: macos-latest }
+          - { os: windows, arch: amd64, runner: windows-latest }
+          - { os: windows, arch: arm64, runner: windows-11-arm }
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@v8
+        with:
+          name: hem-ssh-agent-gui
+
+      - name: Debian package
+        if: matrix.os == 'linux'
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y ./hem-ssh-agent-*-linux-${{ matrix.arch }}.deb
+          hem-ssh-agent --version
+          for p in hem-ssh-agent hem-ssh-agent-gui; do
+            if ldd "/usr/bin/$p" | grep "not found"; then exit 1; fi
+          done
+          hem-ssh-agent-gui -version
+          sudo apt-get remove -y hem-ssh-agent
+          test ! -e /usr/bin/hem-ssh-agent
+
+      - name: RPM package
+        if: matrix.os == 'linux'
+        run: |
+          docker run --rm -v "$PWD:/p:ro" fedora:latest sh -euc '
+            dnf install -y /p/hem-ssh-agent-*-linux-${{ matrix.arch }}.rpm
+            hem-ssh-agent --version
+            hem-ssh-agent-gui -version'
+
+      - name: Disk image
+        if: matrix.os == 'macos'
+        run: |
+          set -eu
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" hem-ssh-agent-*-macos-arm64.dmg
+          app="$RUNNER_TEMP/dmg/HEM SSH agent.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/hem-ssh-agent" --version
+          "$app/Contents/MacOS/hem-ssh-agent-gui" -version
+          hdiutil detach "$RUNNER_TEMP/dmg"
+
+      - name: Windows installer
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item "hem-ssh-agent-*-windows-${{ matrix.arch }}-setup.exe").FullName
+          $dir = "$env:LOCALAPPDATA\Programs\hem-ssh-agent"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $p = Start-Process $setup /S -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the installer ended with $($p.ExitCode)" }
+          & "$dir\hem-ssh-agent.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "hem-ssh-agent does not run" }
+          # A window program: no console output, so its exit code and the version in the file.
+          $p = Start-Process "$dir\hem-ssh-agent-gui.exe" -ArgumentList '-version' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "hem-ssh-agent-gui does not run: $($p.ExitCode)" }
+          (Get-Item "$dir\hem-ssh-agent-gui.exe").VersionInfo | Format-List ProductName, ProductVersion
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\HEM SSH agent.lnk")) { throw "no Start menu entry" }
+          $at = (Get-ItemProperty $run -Name hem-ssh-agent -ErrorAction SilentlyContinue).'hem-ssh-agent'
+          if ($at -notlike '*hem-ssh-agent-gui.exe*') { throw "not started at logon: '$at'" }
+          Start-Process "$dir\uninstall.exe" /S -Wait
+          # The uninstaller goes on from a copy of itself.
+          foreach ($i in 1..20) { if (-not (Test-Path $dir)) { break }; Start-Sleep 1 }
+          if (Test-Path $dir) { Get-ChildItem $dir; throw "the uninstaller left files" }
+          if (Get-ItemProperty $run -Name hem-ssh-agent -ErrorAction SilentlyContinue) { throw "still started at logon" }

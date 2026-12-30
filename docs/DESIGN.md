@@ -299,9 +299,9 @@ gui/            the GUI (Go + Fyne): pages.go (window, tray menu), keys.go /
                 keyedit.go (the HEM's SSH keys: list, new, edit, delete),
                 descr.go (key descriptions, composite public keys), sync.go
                 (keys gone from the HEM), phonewait.go (the phone's countdown)
-gui/windows/    build.sh (zip), install.ps1 / uninstall.ps1 (per user), icon
-gui/linux/      build.sh (tar.gz, .deb), install.sh / uninstall.sh (~/.local, XDG autostart)
-gui/macos/      build.sh (.app, ad hoc signed), install.sh / uninstall.sh (LaunchAgent)
+gui/windows/    build.sh (zip), setup.sh + installer.nsi (setup.exe), install.ps1 / uninstall.ps1 (per user), icon
+gui/linux/      build.sh + nfpm.yaml (.deb, .rpm), install.sh / uninstall.sh (~/.local, XDG autostart)
+gui/macos/      build.sh + dmg.sh (.app in a .dmg, ad hoc signed), install.sh / uninstall.sh (LaunchAgent)
 hem-sdk-rust/   submodule: the HEM SDK the agent uses
 hem-sdk-go/     submodule: the HEM SDK the window uses
 .github/workflows/  ci.yml (every push: ASCII check + build.yml with bundles uploaded),

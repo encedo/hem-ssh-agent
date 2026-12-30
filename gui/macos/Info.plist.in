@@ -18,8 +18,10 @@
 	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
 	<string>@BUILD@</string>
+	<!-- Supported from here on (owner, 2026-12-30); the programs themselves are
+	     built for less, build.sh. -->
 	<key>LSMinimumSystemVersion</key>
-	<string>11.0</string>
+	<string>27.0</string>
 	<!-- A menu-bar application: no Dock icon. -->
 	<key>LSUIElement</key>
 	<true/>

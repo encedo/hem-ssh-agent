@@ -1,7 +1,7 @@
 #!/bin/sh
-# Builds the Linux bundle: target/dist/hem-ssh-agent-<version>-linux-<amd64|arm64>.tar.gz
-# (and, where dpkg-deb is, a .deb - at the end)
-# with both programs, the menu entry, the icon and install.sh / uninstall.sh.
+# Builds the Linux packages: target/dist/hem-ssh-agent-<version>-linux-<amd64|arm64>.deb
+# and .rpm, and the folder of the same name with both programs, the menu entry,
+# the icon and install.sh / uninstall.sh (for the current user, no root).
 # Needs cargo, go, gcc and the GL, X11 and Wayland headers Fyne's GLFW builds
 # both its backends against (Debian/Ubuntu: libgl1-mesa-dev xorg-dev
 # libxxf86vm-dev libwayland-dev libxkbcommon-dev wayland-protocols - as CI).
@@ -49,8 +49,6 @@ mkdir -p "$stage"
 cp "$root/target/release/hem-ssh-agent" "$root/target/release/hem-ssh-agent-gui" "$stage/"
 cp "$here/install.sh" "$here/uninstall.sh" "$here/hem-ssh-agent.desktop" "$root/gui/icon.svg" \
 	"$root/README.md" "$root/LICENSE" "$stage/"
-tar -C "$root/target/dist" -czf "$root/target/dist/$name.tar.gz" "$name"
-echo "==> target/dist/$name.tar.gz"
 
 # The command line alone, no window.
 cli="hem-ssh-agent-cli-$version-linux-$arch"
@@ -60,53 +58,16 @@ cp "$root/target/release/hem-ssh-agent" "$root/README.md" "$root/LICENSE" "$root
 tar -C "$root/target/dist" -czf "$root/target/dist/$cli.tar.gz" "$cli"
 echo "==> target/dist/$cli.tar.gz"
 
-# A .deb of the bundle (Debian, Ubuntu), when dpkg-deb is here - as CI's
-# runners: target/dist/hem-ssh-agent_<debver>_<arch>.deb with both programs
-# in /usr/bin, the menu entry and the icon. The version: 0.1.0 for a release
-# commit, 0.1.0+<commit> otherwise (sorts after the release, as a later build
-# should). Depends: the packages that hold the libraries the two programs
-# link (ldd, dpkg -S on this machine), so a window that needs GL and X11
-# brings them in.
-if command -v dpkg-deb >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1; then
-	debver="$version+$commit"
-	if git -C "$root" describe --exact-match --tags HEAD >/dev/null 2>&1; then
-		debver="$version"
-	fi
-	debver=$(printf '%s' "$debver" | sed 's/-dirty$/.dirty/')
-	deps=$(for b in "$root/target/release/hem-ssh-agent" "$root/target/release/hem-ssh-agent-gui"; do
-		ldd "$b" | awk '/=> \//{print $3}'
-	done | sort -u | while read -r lib; do
-		dpkg -S "$(readlink -f "$lib")" 2>/dev/null || dpkg -S "$lib" 2>/dev/null || true
-	done | cut -d: -f1 | sort -u | paste -sd, - | sed 's/,/, /g')
-	[ -n "$deps" ] || { echo "no package found for the libraries the programs link" >&2; exit 1; }
-	pkg="$root/target/dist/deb-$arch"
-	rm -rf "$pkg"
-	install -Dm755 "$root/target/release/hem-ssh-agent" "$pkg/usr/bin/hem-ssh-agent"
-	install -Dm755 "$root/target/release/hem-ssh-agent-gui" "$pkg/usr/bin/hem-ssh-agent-gui"
-	install -Dm644 "$root/gui/icon.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/hem-ssh-agent.svg"
-	install -d "$pkg/usr/share/applications"
-	sed 's|^Exec=.*|Exec=/usr/bin/hem-ssh-agent-gui|' "$here/hem-ssh-agent.desktop" \
-		> "$pkg/usr/share/applications/hem-ssh-agent.desktop"
-	chmod 644 "$pkg/usr/share/applications/hem-ssh-agent.desktop"
-	install -Dm644 "$root/LICENSE" "$pkg/usr/share/doc/hem-ssh-agent/copyright"
-	install -Dm644 "$root/README.md" "$pkg/usr/share/doc/hem-ssh-agent/README.md"
-	mkdir -p "$pkg/DEBIAN"
-	cat > "$pkg/DEBIAN/control" <<CONTROL
-Package: hem-ssh-agent
-Version: $debver
-Section: net
-Priority: optional
-Architecture: $arch
-Maintainer: Krzysztof Rutecki <krzysztof@encedo.com>
-Depends: $deps
-Description: SSH agent whose keys never leave the Encedo HEM
- ssh and git sign with keys made inside an Encedo HEM: Ed25519, and
- post-quantum ML-DSA-44 + Ed25519 pairs (OpenSSH 10.4 and later). The
- phone or the HEM password approves. A window in the menu sets it up.
-CONTROL
-	deb="$root/target/dist/hem-ssh-agent_${debver}_$arch.deb"
-	dpkg-deb --root-owner-group --build "$pkg" "$deb" >/dev/null
-	rm -rf "$pkg"
-	dpkg-deb --info "$deb" | sed -n 's/^ \(Version\|Depends\):/  \1:/p'
-	echo "==> ${deb#"$root"/}"
-fi
+# The packages: both programs in /usr/bin, the menu entry and the icon.
+pkg="$root/target/dist/pkg-linux-$arch"
+rm -rf "$pkg"
+mkdir -p "$pkg"
+cp "$root/target/release/hem-ssh-agent" "$root/target/release/hem-ssh-agent-gui" "$pkg/"
+sed 's|^Exec=.*|Exec=/usr/bin/hem-ssh-agent-gui|' "$here/hem-ssh-agent.desktop" > "$pkg/hem-ssh-agent.desktop"
+for kind in deb rpm; do
+	(cd "$root" && VERSION="$version" ARCH="$arch" BIN="target/dist/pkg-linux-$arch" \
+		go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 package \
+		-f gui/linux/nfpm.yaml -p "$kind" -t "target/dist/$name.$kind")
+	echo "==> target/dist/$name.$kind"
+done
+rm -rf "$pkg"

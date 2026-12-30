@@ -2,8 +2,10 @@
 
 A release is a version tag. `.github/workflows/release.yml` builds every
 platform (the same `build.yml` as every push: tests, then the platform's
-`gui/<os>/build.sh`), signs the Windows executables, signs and notarizes
-the macOS app and attaches the files to a **draft** GitHub Release. Publishing the draft is done by hand.
+`gui/<os>/build.sh`), installs and tries each package on its own
+system, signs the Windows programs and installers, signs and notarizes the
+macOS app and disk image, and attaches the files to a **draft** GitHub
+Release. Publishing the draft is done by hand.
 
 ## Steps
 
@@ -29,21 +31,19 @@ Twelve files and `SHA256SUMS`:
 
 | File | Platforms |
 |---|---|
-| `hem-ssh-agent-<version>-<os>-<arch>.zip` / `.tar.gz` | agent + window + installer |
-| `hem-ssh-agent_<version>_<arch>.deb` | the same for Debian / Ubuntu (`sudo apt install ./hem-ssh-agent_*.deb`) |
-| `hem-ssh-agent-cli-<version>-<os>-<arch>.zip` / `.tar.gz` | the command line alone |
+| `hem-ssh-agent-<version>-macos-arm64.dmg` | macOS 27 or later, Apple silicon |
+| `hem-ssh-agent-<version>-windows-<arch>-setup.exe` | Windows, amd64 and arm64 |
+| `hem-ssh-agent-<version>-linux-<arch>.deb`, `.rpm` | Linux, amd64 and arm64 (built on Ubuntu 22.04) |
+| `hem-ssh-agent-cli-<version>-<os>-<arch>.zip` / `.tar.gz` | the command line alone, all of the above (`.zip`: Windows) |
 
-for Linux and Windows on amd64 and arm64, and macOS on Apple silicon (arm64).
-Linux bundles are
-`.tar.gz` with `install.sh`; Windows bundles are `.zip` with `install.ps1`;
-macOS bundles are `.zip` with `install.sh`, the command line `.tar.gz`.
+The same kinds of packages as Encedo Bridge.
 
 ## Windows signing (Azure Artifact Signing)
 
 As encedo-wg-hsm and encedo-chat: no key or password in the repository. The
 `sign` job gets an OIDC token from GitHub and Azure exchanges it for the use
 of the certificate. Without the variables below the job is skipped and the
-Windows zips are attached marked `-unsigned`.
+Windows files are attached marked `-unsigned`.
 
 Needed once:
 
@@ -58,9 +58,10 @@ Needed once:
   `TRUSTED_SIGNING_ENDPOINT`, `TRUSTED_SIGNING_ACCOUNT`,
   `TRUSTED_SIGNING_PROFILE` - the same values as encedo-wg-hsm's.
 
-The job signs every `.exe` inside the Windows zips (agent, its background
-twin, the window), checks each with `signtool verify /pa` and a timestamp,
-and zips them again.
+The job signs the programs (agent, its background twin, the window), makes the
+installers and the command line zips around the signed copies, signs the
+installers, and checks every `.exe` with `signtool verify /pa` and a timestamp.
+The uninstaller, written on the person's machine, is not signed.
 
 ## macOS signing and notarization
 
@@ -83,5 +84,6 @@ The job puts the certificate into a throwaway keychain, signs the agent and
 the window inside `HEM SSH agent.app`, then the app, and the command line
 binary - each with the Hardened Runtime and a timestamp - notarizes the app
 and the binary with `notarytool`, staples the app, checks the signatures and
-`spctl`, and packs the zip and the tar.gz again under the same names. A bare
+`spctl`, and packs the disk image and the tar.gz again under the same names;
+the disk image is signed, notarized and stapled as well. A bare
 binary cannot be stapled: Gatekeeper fetches its ticket on the first run.

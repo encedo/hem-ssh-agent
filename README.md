@@ -42,24 +42,24 @@ against OpenSSH 10.7, `ssh-mldsa44-ed25519` against 10.6 too. Linux packaging is
 Releases ([docs/RELEASING.md](docs/RELEASING.md)) carry, for Linux and Windows
 on amd64 and arm64 and for macOS on Apple silicon:
 
-- `hem-ssh-agent-<version>-<os>-<arch>`: the agent, the window and an
-  installer (`.tar.gz`, `.zip`);
-- `hem-ssh-agent_<version>_<arch>.deb` for Debian and Ubuntu;
-- `hem-ssh-agent-cli-...`: the command line alone.
+- `hem-ssh-agent-<version>-...`: the agent and the window, as a `.dmg`
+  (macOS 27 or later), a `-setup.exe` (Windows), a `.deb` and a `.rpm` (Linux);
+- `hem-ssh-agent-cli-...`: the command line alone (`.tar.gz`, `.zip`).
 
 Each push also builds them as GitHub Actions artifacts (kept 7 days). Release
 builds are code-signed on Windows and signed and notarized on macOS, once the
 certificates are configured (docs/RELEASING.md); until then they go out
-marked `-unsigned` (Windows) or ad hoc signed (macOS). The installers
-work for the current user, with no administrator or root rights, and start the
-window at logon. The window starts the agent.
+marked `-unsigned` (Windows) or ad hoc signed (macOS). The window starts the
+agent.
 
-- **Windows:** `install.ps1` (`%LOCALAPPDATA%\Programs\hem-ssh-agent`, Start
-  menu, start at logon); `uninstall.ps1`.
-- **Linux:** `install.sh` from the `.tar.gz` (`~/.local`, menu entry, start
-  at logon); `uninstall.sh`. Or `sudo apt install ./hem-ssh-agent_*.deb`:
-  everybody gets the programs and the menu entry, and nothing starts at logon.
-- **macOS:** `install.sh` (`~/Applications`, LaunchAgent); `uninstall.sh`.
+- **macOS:** open the `.dmg` and drag **HEM SSH agent** to Applications. Start
+  at login: Settings. To remove it, quit it and move it to the Bin.
+- **Windows:** run the `-setup.exe`. It installs for the current user, with no
+  administrator rights (`%LOCALAPPDATA%\Programs\hem-ssh-agent`, Start menu,
+  start at logon). To remove it: Settings, Apps.
+- **Linux:** `sudo apt install ./hem-ssh-agent-*.deb` or
+  `sudo dnf install ./hem-ssh-agent-*.rpm`: the programs and the menu entry for
+  everybody; nothing starts at logon.
 
 ## Use it
 

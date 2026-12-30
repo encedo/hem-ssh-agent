@@ -73,7 +73,8 @@ jobs:
           echo "draft created for $TAG (pre-release: $pre)"
 
   # Every platform, both architectures, tested and bundled (build.yml): the
-  # artifacts hem-ssh-agent-gui and hem-ssh-agent-cli, every platform in each.
+  # artifacts hem-ssh-agent-gui and hem-ssh-agent-cli, every platform in each,
+  # and hem-ssh-agent-windows-programs for the signing.
   build:
     name: build
     uses: ./.github/workflows/build.yml
@@ -89,15 +90,16 @@ jobs:
   # thing, the signing.
   #
   # Switched on by the repository variable AZURE_CLIENT_ID: without it the job
-  # is skipped and the release carries the Windows bundles marked -unsigned
+  # is skipped and the release carries the Windows files marked -unsigned
   # (encedo-chat's rule: build unsigned rather than fail). A pull request never
   # reaches this - the condition names the two events that may.
   #
-  # The exes inside every Windows zip are signed - the agent, its background
-  # twin and the window, in the full bundle and in the command line one - then
-  # each zip is made again around the signed copies. Both architectures on an
-  # x64 runner: a signature is over the bytes of a file, whatever machine type
-  # its header names.
+  # The programs are signed first - the agent, its background twin and the
+  # window - then the installers are made around the signed copies and signed
+  # too, and the command line zips made again. Both architectures on an x64
+  # runner: a signature is over the bytes of a file, whatever machine type its
+  # header names. The uninstaller, which NSIS writes on the person's machine,
+  # is not signed.
   sign:
     name: Sign for Windows
     needs: build
@@ -114,10 +116,23 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Download the bundles (agent + window)
+      # For gui/windows/setup.sh.
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Before anything is signed: without it there is no installer to make.
+      - name: NSIS
+        shell: pwsh
+        run: |
+          $exe = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $exe)) { choco install nsis -y --no-progress }
+          if (-not (Test-Path $exe)) { throw "no makensis at $exe" }
+          "MAKENSIS=$exe" >> $env:GITHUB_ENV
+
+      - name: Download the programs (agent + window)
         uses: actions/download-artifact@v8
         with:
-          name: hem-ssh-agent-gui
+          name: hem-ssh-agent-windows-programs
           path: in
 
       - name: Download the bundles (command line)
@@ -161,6 +176,29 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
+      # Around the signed exes: the installers, and the command line zips as
+      # build.sh makes them (one folder each).
+      - name: Make the installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir signed
+          for arch in amd64 arm64; do
+            gui/windows/setup.sh "$arch" work/hem-ssh-agent-[0-9]*-windows-$arch signed
+          done
+
+      - name: Sign the installers
+        uses: Azure/artifact-signing-action@v2.0.0
+        with:
+          endpoint: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.TRUSTED_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\signed
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
       # With the tool a Windows machine would use: the chain has to reach a
       # trusted root, and every exe has to carry a timestamp.
       - name: Every signature must verify and carry a timestamp
@@ -169,7 +207,7 @@ jobs:
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "no signtool.exe in the Windows Kits on this runner" }
-          $files = @(Get-ChildItem work -Recurse -Filter *.exe)
+          $files = @(Get-ChildItem work, signed -Recurse -Filter *.exe)
           $bad = 0
           foreach ($f in $files) {
             $out = & $signtool.FullName verify /pa /v $f.FullName 2>&1 | Out-String
@@ -183,16 +221,14 @@ jobs:
           "$($files.Count) files verified, $bad bad"
           if ($bad) { exit 1 }
 
-      # The zips again, as build.sh makes them (one folder each), now around
-      # the signed exes.
-      - name: Zip the signed bundles
+      - name: Zip the signed command line
         shell: pwsh
         run: |
-          New-Item -ItemType Directory signed | Out-Null
-          foreach ($d in Get-ChildItem work -Directory) {
+          foreach ($d in Get-ChildItem work -Directory -Filter 'hem-ssh-agent-cli-*') {
             Compress-Archive -Path $d.FullName -DestinationPath "signed\$($d.Name).zip"
           }
           Get-ChildItem signed
+          if (@(Get-ChildItem signed).Count -ne 4) { throw "expected 4 Windows files" }
 
       - name: Upload the signed bundles
         uses: actions/upload-artifact@v7
@@ -221,9 +257,10 @@ jobs:
   # Runtime and a timestamp - notarization refuses either missing. The app is
   # notarized and stapled, so Gatekeeper accepts it offline too; the command
   # line binary is notarized as well but a bare binary cannot carry a
-  # staple - Gatekeeper asks Apple for its ticket on first run. The zip and
-  # the tar.gz are made again around the signed copies, with the names they
-  # had.
+  # staple - Gatekeeper asks Apple for its ticket on first run. The disk image
+  # is made again around the stapled app (gui/macos/dmg.sh), then signed,
+  # notarized and stapled itself; the tar.gz is made again too, with the names
+  # they had.
   sign-macos:
     name: Sign for macOS
     needs: build
@@ -241,6 +278,10 @@ jobs:
       ISSUER: ${{ vars.APPLE_API_ISSUER }}
       KEY_ID: ${{ vars.APPLE_API_KEY }}
     steps:
+      # For gui/macos/dmg.sh.
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: Download the bundles (agent + window)
         uses: actions/download-artifact@v8
         with:
@@ -256,10 +297,13 @@ jobs:
       - name: Unpack the macOS bundles
         run: |
           set -euo pipefail
-          set -- in/*-macos-*.zip in/*-macos-*.tar.gz
-          [ $# -eq 2 ] && [ -f "$1" ] && [ -f "$2" ] || { echo "::error::expected one macOS zip and one macOS tar.gz in: $(ls in)"; exit 1; }
-          mkdir work
-          ditto -x -k "$1" work
+          set -- in/*-macos-*.dmg in/*-macos-*.tar.gz
+          [ $# -eq 2 ] && [ -f "$1" ] && [ -f "$2" ] || { echo "::error::expected one macOS dmg and one macOS tar.gz in: $(ls in)"; exit 1; }
+          mkdir work signed
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$1"
+          ditto "$RUNNER_TEMP/dmg/HEM SSH agent.app" "work/HEM SSH agent.app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          echo "DMG=signed/$(basename "$1")" >> "$GITHUB_ENV"
           tar -C work -xzf "$2"
           ls -l work
 
@@ -333,6 +377,10 @@ jobs:
           ditto -c -k "$CLI" "$RUNNER_TEMP/cli.zip"
           notarize "$RUNNER_TEMP/cli.zip"
           xcrun stapler staple "$APP"
+          gui/macos/dmg.sh "$APP" "$DMG"
+          codesign --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$DMG"
+          notarize "$DMG"
+          xcrun stapler staple "$DMG"
 
       - name: Every signature must verify, the app must pass Gatekeeper
         run: |
@@ -350,19 +398,16 @@ jobs:
           done
           xcrun stapler validate "$APP"
           spctl --assess --type execute --verbose=2 "$APP"
+          codesign --verify --verbose=2 "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 
-      # Back into the files the build made, same names, same one folder each.
-      - name: Pack the signed bundles
+      # Back into the file the build made, same name, same one folder.
+      - name: Pack the signed command line
         run: |
           set -euo pipefail
-          mkdir signed
-          for d in work/*/; do
-            n=$(basename "$d")
-            case "$n" in
-              hem-ssh-agent-cli-*) tar -C work -czf "signed/$n.tar.gz" "$n" ;;
-              *) (cd work && ditto -c -k --keepParent "$n" "../signed/$n.zip") ;;
-            esac
-          done
+          n=$(basename "$(dirname "$CLI")")
+          tar -C work -czf "signed/$n.tar.gz" "$n"
           ls -l signed
           [ "$(ls signed | wc -l | tr -d ' ')" -eq 2 ] || { echo "::error::expected 2 macOS files"; exit 1; }
 
@@ -412,7 +457,7 @@ jobs:
           name: hem-ssh-agent-cli
           path: in
 
-      # Apart from in/: the same names as the unsigned zips.
+      # Apart from in/: the same names as the unsigned files.
       - name: Download the signed Windows bundles
         if: needs.sign.result == 'success'
         uses: actions/download-artifact@v8
@@ -427,7 +472,7 @@ jobs:
           name: hem-ssh-agent-macos-signed
           path: signed-mac
 
-      # Linux (.tar.gz and .deb) goes out as built; Windows signed, or marked
+      # Linux goes out as built; Windows signed, or marked
       # -unsigned when the Azure variables are not set; macOS signed and
       # notarized, or as built (ad hoc signed) when the Apple variables are
       # not set - Gatekeeper then needs `xattr -dr com.apple.quarantine`.
@@ -435,10 +480,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir out
-          for f in in/*-linux-*.tar.gz in/*.deb; do
+          for f in in/*-linux-*.tar.gz in/*.deb in/*.rpm; do
             [ -f "$f" ] && cp "$f" out/
           done
-          for f in in/*-macos-*.zip in/*-macos-*.tar.gz; do
+          for f in in/*-macos-*.dmg in/*-macos-*.tar.gz; do
             [ -f "$f" ] || continue
             if [ "$SIGNED_MAC" = true ]; then
               cp "signed-mac/$(basename "$f")" out/
@@ -446,13 +491,13 @@ jobs:
               cp "$f" out/
             fi
           done
-          for f in in/*-windows-*.zip; do
+          for f in in/*-windows-*.zip in/*-windows-*-setup.exe; do
             [ -f "$f" ] || continue
-            b=$(basename "$f" .zip)
+            b=$(basename "$f")
             if [ "$SIGNED" = true ]; then
-              cp "signed/$b.zip" "out/$b.zip"
+              cp "signed/$b" out/
             else
-              cp "$f" "out/$b-unsigned.zip"
+              cp "$f" "out/${b%.*}-unsigned.${b##*.}"
             fi
           done
           ls -l out

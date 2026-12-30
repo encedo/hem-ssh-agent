@@ -1,8 +1,9 @@
 #!/bin/sh
 # Builds the macOS bundle (Xcode command line tools, cargo, go):
-# target/dist/hem-ssh-agent-<version>-macos-<amd64|arm64>.zip holding
+# target/dist/hem-ssh-agent-<version>-macos-<amd64|arm64>.dmg with
 # "HEM SSH agent.app" (the window and the agent in Contents/MacOS: the window
-# starts the agent beside it) and install.sh / uninstall.sh.
+# starts the agent beside it), and the folder of the same name with the app
+# and install.sh / uninstall.sh, for this Mac.
 #
 # Both halves are stamped with the same build (<version>+<commit>): the agent
 # refuses a token from a window of another build (src/control.rs). The app is
@@ -32,6 +33,11 @@ arm64 | aarch64) arch=arm64 triple=aarch64-apple-darwin ;;
 *) echo "ARCH must be amd64 or arm64" >&2; exit 1 ;;
 esac
 out="$root/target/$triple/release"
+# What the programs ask for: the oldest macOS this Go runs on; without it, the
+# macOS they were built on. The app itself says 27.0 (Info.plist.in), which
+# GitHub's runners (macOS 26) do not have, and they run the programs to try them.
+export MACOSX_DEPLOYMENT_TARGET=13.0
+export CGO_CFLAGS="-O2 -g -mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
 
 echo "==> agent $build ($arch)"
 HEM_SSH_AGENT_COMMIT="$commit" cargo build --release --target "$triple" --manifest-path "$root/Cargo.toml"
@@ -61,9 +67,8 @@ rm -rf "$iconset"
 codesign --force --deep --sign - "$app"
 
 cp "$here/install.sh" "$here/uninstall.sh" "$root/README.md" "$root/LICENSE" "$stage/"
-rm -f "$root/target/dist/$name.zip"
-(cd "$root/target/dist" && ditto -c -k --keepParent "$name" "$name.zip")
-echo "==> target/dist/$name.zip"
+"$here/dmg.sh" "$app" "$root/target/dist/$name.dmg"
+echo "==> target/dist/$name.dmg"
 
 # The command line alone, no window.
 cli="hem-ssh-agent-cli-$version-macos-$arch"

@@ -1,0 +1,31 @@
+# The .deb and the .rpm (gui/linux/build.sh, from the root; as Encedo
+# Bridge's). VERSION, ARCH and BIN come from there.
+name: hem-ssh-agent
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: net
+priority: optional
+maintainer: Krzysztof Rutecki <krzysztof@encedo.com>
+vendor: RKV sp. z o.o.
+license: MIT
+homepage: https://github.com/encedo/hem-ssh-agent
+description: |-
+  SSH agent whose keys never leave the Encedo HEM
+  ssh and git sign with keys made inside an Encedo HEM: Ed25519, and the
+  post-quantum hybrids ssh-mldsa44-ed25519 (OpenSSH 10.6 and later) and
+  ssh-mldsa87-p384 (10.7 and later). The phone or the HEM password approves.
+  A window with a tray icon (hem-ssh-agent-gui) sets it up.
+contents:
+  - { src: "${BIN}/hem-ssh-agent", dst: /usr/bin/hem-ssh-agent, expand: true, file_info: { mode: 0755 } }
+  - { src: "${BIN}/hem-ssh-agent-gui", dst: /usr/bin/hem-ssh-agent-gui, expand: true, file_info: { mode: 0755 } }
+  - { src: "${BIN}/hem-ssh-agent.desktop", dst: /usr/share/applications/hem-ssh-agent.desktop, expand: true, file_info: { mode: 0644 } }
+  - { src: gui/icon.svg, dst: /usr/share/icons/hicolor/scalable/apps/hem-ssh-agent.svg, file_info: { mode: 0644 } }
+  - { src: LICENSE, dst: /usr/share/doc/hem-ssh-agent/copyright, file_info: { mode: 0644 } }
+  - { src: README.md, dst: /usr/share/doc/hem-ssh-agent/README.md, file_info: { mode: 0644 } }
+# What the two programs link and load (CI installs both packages and checks).
+overrides:
+  deb:
+    depends: [libc6, libgcc-s1, libgl1, libx11-6, libxcursor1, libxrandr2, libxinerama1, libxi6, libxxf86vm1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0]
+  rpm:
+    depends: ["libgcc_s.so.1()(64bit)", "libGL.so.1()(64bit)", "libX11.so.6()(64bit)", "libXcursor.so.1()(64bit)", "libXrandr.so.2()(64bit)", "libXinerama.so.1()(64bit)", "libXi.so.6()(64bit)", "libXxf86vm.so.1()(64bit)", "libwayland-client.so.0()(64bit)", "libwayland-cursor.so.0()(64bit)", "libwayland-egl.so.1()(64bit)", "libxkbcommon.so.0()(64bit)"]

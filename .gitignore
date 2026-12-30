@@ -1,2 +1,3 @@
 /target
 /gui/gui
+/gui/*.syso

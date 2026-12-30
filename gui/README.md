@@ -115,9 +115,12 @@ bundle scripts stamp both with `<version>+<commit>`.
 ## Packaging
 
 `windows/`, `linux/`, `macos/`: `build.sh` builds both halves stamped
-alike and the bundle in `../target/dist/` (Linux also a `.deb` where
-`dpkg-deb` is); `install` / `uninstall`
-scripts per user, autostart at logon included (`--no-autostart` on unix).
+alike and puts the packages in `../target/dist/`: macOS a `.dmg`
+(`macos/dmg.sh`), Linux a `.deb` and a `.rpm` (`linux/nfpm.yaml`), Windows a
+`.zip` of the programs, from which `windows/setup.sh` makes the `-setup.exe`
+(`windows/installer.nsi`; needs NSIS, on any system). The folder of the same
+name beside them has the `install` / `uninstall` scripts, per user, autostart
+at logon included (`--no-autostart` on unix).
 The icon is encedo-wg-hsm's ring with a key in place of the dot: `icon.svg`;
 `icon.png` (1024 px) and `windows/icon.ico` are made from it.
 The macOS menu bar has a key alone (`tray-key.svg`), struck through while

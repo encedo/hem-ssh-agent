@@ -4,7 +4,8 @@
 # and then CC_aarch64_pc_windows_msvc=clang (LLVM) for the agent's ring, or
 # cc-rs takes CC too):
 # dist/hem-ssh-agent-<version>-windows-<amd64|arm64>.zip with the agent, its
-# background twin, the window, the icon and install.ps1 / uninstall.ps1.
+# background twin, the window, the icon and install.ps1 / uninstall.ps1. The
+# installer is made from it: setup.sh.
 #
 # Both halves are stamped with the same build (<version>+<commit>): the agent
 # refuses a token from a window of another build (src/control.rs).
@@ -42,6 +43,11 @@ fi
 echo "==> agent $build ($arch)"
 HEM_SSH_AGENT_COMMIT="$commit" cargo build --release --manifest-path "$root/Cargo.toml"
 echo "==> window $build ($arch)"
+# The icon and the version Windows shows for the file.
+(cd "$root/gui" && go run github.com/tc-hib/go-winres@v0.3.3 simply --arch "$arch" --out rsrc --manifest gui \
+	--icon icon.png --product-name "HEM SSH agent" --file-description "HEM SSH agent" \
+	--product-version "$version" --file-version "$version" --copyright "Copyright (c) 2026 Krzysztof Rutecki" \
+	--original-filename hem-ssh-agent-gui.exe)
 (cd "$root/gui" && CGO_ENABLED=1 GOARCH=$arch go build -trimpath -tags migrated_fynedo \
 	-ldflags "-H=windowsgui -s -w -X main.version=$build" \
 	-o "$root/target/release/hem-ssh-agent-gui.exe" .)

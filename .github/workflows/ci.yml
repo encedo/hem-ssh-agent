@@ -3,7 +3,7 @@ name: CI
 # Every push to any branch, every pull request, or by hand: test and build on
 # Linux, macOS and Windows (build.yml). The bundles are uploaded too, for now:
 # while the agent is an experiment every push is a test build somebody
-# installs (artifacts kept 7 days). Tags and releases are not set up yet.
+# installs (artifacts kept 7 days). Tags and releases: release.yml.
 on:
   push:
     branches: ['**']
