@@ -36,8 +36,9 @@ What it does:
   - **Unlock**, **Sign in**: the password, then *Approve by password* and
     *Approve by phone* (the latter only with a phone paired with the HEM).
     Unlock also says for how long, this time.
-  - **New SSH key**, **Edit**, **Delete**: the same two buttons; the password
-    is asked for in a modal.
+  - **New SSH key**, **Edit**, **Delete**: one *Approve*. With a paired phone the
+    phone is asked (that window has *Use password* and *Cancel*), without one
+    the password, in a modal.
   - **Settings**: the HEM's address, how tokens are approved (password,
     phone, phone or password), how long an unlock lasts, appearance,
     start at login (macOS), *Test phone*, *Show log*.

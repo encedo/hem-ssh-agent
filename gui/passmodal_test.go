@@ -23,11 +23,11 @@ func TestPasswordModal(t *testing.T) {
 	var got [][]byte
 	act := func(p []byte) { got = append(got, p) }
 
-	u.approveKey("Create key", func() bool { return false }, act)
+	u.approveKey(func() bool { return false }, act)
 	if u.passOK != nil || len(got) != 0 {
 		t.Fatal("asked although the fields do not fit")
 	}
-	u.approveKey("Create key", func() bool { return true }, act)
+	u.approveKey(func() bool { return true }, act)
 	if u.passOK == nil {
 		t.Fatal("no modal")
 	}
@@ -40,9 +40,16 @@ func TestPasswordModal(t *testing.T) {
 	if u.passOK != nil || u.pass.Text != "" || len(got) != 1 || string(got[0]) != "secret" {
 		t.Fatalf("after Enter: %q, field %q", got, u.pass.Text)
 	}
+	// A paired phone is asked first, without the password.
+	u.ksAddr, u.phonesAddr, u.phones = "https://h", "https://h", pairYes
+	u.approveKey(func() bool { return true }, act)
+	if u.passOK != nil || len(got) != 2 || got[1] != nil {
+		t.Fatal("the password asked for although a phone is paired")
+	}
+	got, u.phones = got[:1], pairNone
 	// The session knows the password: not asked again, until the HEM refuses it.
 	u.ks.pass = []byte("secret")
-	u.approveKey("Create key", func() bool { return true }, act)
+	u.approveKey(func() bool { return true }, act)
 	if u.passOK != nil || len(got) != 2 || got[1] != nil {
 		t.Fatal("asked although the session has it")
 	}

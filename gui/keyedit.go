@@ -50,10 +50,10 @@ func (u *ui) editKeyPage(s Status) fyne.CanvasObject {
 		field("Address", u.keyAddr, "Optional, [login@]host[:port]. Readable without a login."),
 	}
 	return frame(vbox(heading("Edit SSH key"), form(items...)),
-		u.keyButtons(s, widget.HighImportance, u.backToKeys, "Save", u.editFits, u.saveKey))
+		u.keyButtons(widget.HighImportance, u.backToKeys, u.editFits, u.saveKey))
 }
 
-func (u *ui) onSaveKey() { u.approveKey("Save", u.editFits, u.saveKey) }
+func (u *ui) onSaveKey() { u.approveKey(u.editFits, u.saveKey) }
 
 // editFits: there is something to save and it can be stored; said when not.
 func (u *ui) editFits() bool {
@@ -123,7 +123,7 @@ func (u *ui) deleteKeyPage(s Status) fyne.CanvasObject {
 	label := strings.TrimSpace(oneLine(k.Label))
 	fp, _ := fingerprint(*k)
 	body := vbox(heading("Delete \""+label+"\"?"), wrapped(widget.NewLabel(what)), muted(fp))
-	return frame(body, u.keyButtons(s, widget.DangerImportance, u.backToKeys, "Delete", func() bool { return true }, u.deleteKey))
+	return frame(body, u.keyButtons(widget.DangerImportance, u.backToKeys, func() bool { return true }, u.deleteKey))
 }
 
 func (u *ui) deleteKey(pass []byte) {

@@ -1,8 +1,8 @@
 package main
 
 // The password in a modal (owner, 2026-12-30): New SSH key, Edit and Delete
-// show the key alone; the HEM password is asked for once Approve by password
-// is pressed.
+// show the key alone; the HEM password is asked for once Approve is
+// pressed and no phone is paired, or Use password in the phone wait.
 
 import (
 	"context"
@@ -15,32 +15,15 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// keyButtons: the footer of a page that changes a key in the HEM. act gets
-// the password (nil: the session's, or the phone); fits runs before anything
-// is asked. With a paired phone both ways are offered, else one button named
-// single.
-func (u *ui) keyButtons(s Status, imp widget.Importance, cancel func(), single string, fits func() bool, act func(pass []byte)) fyne.CanvasObject {
-	bs := []fyne.CanvasObject{widget.NewButton("Cancel", cancel)}
-	add := func(name string, f func()) {
-		b := primary(name, f)
-		b.Importance = imp
-		if u.busy {
-			b.Disable()
-		}
-		bs = append(bs, b)
+// keyButtons: the footer of a page that changes a key in the HEM: Cancel and
+// one Approve (owner, 2026-12-30), see approveKey.
+func (u *ui) keyButtons(imp widget.Importance, cancel func(), fits func() bool, act func(pass []byte)) fyne.CanvasObject {
+	b := primary("Approve", func() { u.approveKey(fits, act) })
+	b.Importance = imp
+	if u.busy {
+		b.Disable()
 	}
-	byPass := func() { u.approveKey(single, fits, act) }
-	if u.passNeeded(s) && u.ks.phone && u.phonePaired(u.ksAddr) {
-		add("Approve by password", byPass)
-		add("Approve by phone", func() {
-			if fits() {
-				act(nil)
-			}
-		})
-	} else {
-		add(single, byPass)
-	}
-	return u.buttons(nil, bs...)
+	return u.buttons(nil, widget.NewButton("Cancel", cancel), b)
 }
 
 // passNeeded: no password typed in this keys flow yet, and one may be used.
@@ -48,13 +31,15 @@ func (u *ui) passNeeded(s Status) bool {
 	return u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s)
 }
 
-// approveKey runs act, with the password from the modal when one is needed.
-func (u *ui) approveKey(name string, fits func() bool, act func(pass []byte)) {
+// approveKey runs act once the page's fields fit. With a phone paired the
+// phone is asked (the wait offers Use password), else the password in its
+// modal. act gets that password; nil: the session's, or the phone.
+func (u *ui) approveKey(fits func() bool, act func(pass []byte)) {
 	s, _, _ := u.snapshot()
 	switch {
 	case u.busy || !fits():
-	case u.passNeeded(s):
-		u.askPassword(name, act, func() {})
+	case u.passNeeded(s) && !(u.ks.phone && u.phonePaired(u.ksAddr)):
+		u.askPassword("Approve", act, func() {})
 	default:
 		act(nil)
 	}

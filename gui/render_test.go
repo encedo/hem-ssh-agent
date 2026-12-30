@@ -106,7 +106,8 @@ func TestRenderPages(t *testing.T) {
 	u.page = pageNewKey
 	u.renderWindow()
 	shot("new-key")
-	u.onCreateKey() // the password, in its modal
+	u.phones = pairNone // else the phone is asked
+	u.onCreateKey()     // the password, in its modal
 	shot("new-key-password")
 	u.win.Canvas().Overlays().Top().Hide()
 	u.passOK = nil

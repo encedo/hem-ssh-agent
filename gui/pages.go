@@ -1697,10 +1697,10 @@ func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
 		field("Label", u.keyName, "Shown in the list and in ssh-add -l"),
 		field("Type", u.keyType, ""),
 		field("Address", u.keyAddr, "Optional, [login@]host[:port]. Readable without a login."),
-	)), u.keyButtons(s, widget.HighImportance, u.backToKeys, "Create key", u.newKeyFits, u.createKey))
+	)), u.keyButtons(widget.HighImportance, u.backToKeys, u.newKeyFits, u.createKey))
 }
 
-func (u *ui) onCreateKey() { u.approveKey("Create key", u.newKeyFits, u.createKey) }
+func (u *ui) onCreateKey() { u.approveKey(u.newKeyFits, u.createKey) }
 
 // newKeyFits: the new key's label and address can be stored; said when not.
 func (u *ui) newKeyFits() bool {
