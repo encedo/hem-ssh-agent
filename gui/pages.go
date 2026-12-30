@@ -1255,11 +1255,15 @@ func (u *ui) cancelKeys() {
 }
 
 func (u *ui) keysPage() fyne.CanvasObject {
-	tick := fmt.Sprintf("Tick the keys ssh and git may use (up to %d) - %s", maxKeys, host(u.ksAddr))
+	tick := fmt.Sprintf("Tick the keys ssh and git may use, up to %d", maxKeys)
 	if slices.ContainsFunc(u.hemKeys, hemKey.pqc) {
-		tick = fmt.Sprintf("Tick the keys ssh and git may use (up to %d, a post-quantum one counts 2) - %s", maxKeys, host(u.ksAddr))
+		tick = fmt.Sprintf("Tick the keys to use, up to %d (post-quantum counts as 2)", maxKeys)
 	}
-	top := vbox(u.steps(3), muted(tick))
+	// One line: the space above the list is measured before a text wraps, and a
+	// second line would run into the list.
+	say := muted(tick)
+	say.Wrapping, say.Truncation = fyne.TextWrapOff, fyne.TextTruncateEllipsis
+	top := vbox(u.steps(3), say)
 	rows := container.NewVBox()
 	for i := range u.hemKeys {
 		if i > 0 {
