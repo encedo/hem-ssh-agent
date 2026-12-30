@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The key struck through: locked, or the agent does not run.
+       The macOS menu bar's (owner, 2026-12-30): a template image, white or black
+       as the bar needs; no ring, so that the key is as large as it gets. One
+       path without transforms: Fyne recolours the file and keeps little else. -->
+  <path fill="#ffffff" d="M35 15.5A13.5 13.5 0 1 0 62 15.5A13.5 13.5 0 1 0 35 15.5ZM42 15.5A6.5 6.5 0 1 1 55 15.5A6.5 6.5 0 1 1 42 15.5ZM37.40 21.37L33.30 25.47L38.53 30.70L42.63 26.60ZM23.82 34.95L8.41 50.36L13.64 55.59L29.05 40.18ZM18.09 50.15L13.14 55.10L20.57 62.52L25.52 57.57ZM25.87 42.37L21.28 46.97L27.99 53.68L32.59 49.09ZM11.59 8.57L55.43 52.41A3.3 3.3 0 0 1 50.76 57.08L6.92 13.24A3.3 3.3 0 0 1 11.59 8.57Z"/>
+</svg>

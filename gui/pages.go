@@ -93,6 +93,8 @@ type winState struct {
 	busy    bool
 	// passOK: the password modal's main button while it is open (passmodal.go).
 	passOK func()
+	// appIcon: the application's; trayShown: the one in the tray now.
+	appIcon, trayShown fyne.Resource
 
 	// The keys flow: the HEM session, its SSH keys and the ones ticked.
 	ks      *keySession
@@ -304,6 +306,10 @@ func (u *ui) closeWindow() {
 func (u *ui) renderMenu() {
 	if u.desk == nil {
 		return
+	}
+	if i := trayIcon(u.locked(), u.appIcon); i != u.trayShown {
+		u.trayShown = i
+		u.desk.SetSystemTrayIcon(i)
 	}
 	s, seen, down := u.snapshot()
 	state := fyne.NewMenuItem(u.stateLine(), nil)

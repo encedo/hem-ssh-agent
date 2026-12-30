@@ -182,8 +182,7 @@ const noWindowHelp = "This computer has no OpenGL (a virtual machine without 3D 
 	"ssh-add -X in a terminal (it asks for the HEM password)."
 
 func (u *ui) useTray(desk desktop.App, icon fyne.Resource) {
-	u.desk = desk
-	u.desk.SetSystemTrayIcon(icon)
+	u.desk, u.appIcon = desk, icon
 	u.renderMenu()
 }
 
@@ -609,6 +608,19 @@ func (u *ui) stateLine() string {
 	default:
 		return "Ready"
 	}
+}
+
+// locked: the next sign has to be approved first, or cannot be made at all
+// (no agent, no keys) - the tray's struck-through key.
+func (u *ui) locked() bool {
+	s, seen, down := u.snapshot()
+	switch {
+	case down != "" || !seen || s.State == "unconfigured" || s.State == "locked":
+		return true
+	case s.ExpiresAt > 0 || s.Kept || u.remembering():
+		return false
+	}
+	return s.State == "waiting" || s.Auth == "remote" || s.Auth == "remote+password"
 }
 
 // tokenOrigin: where the token came from and what comes after it, for the

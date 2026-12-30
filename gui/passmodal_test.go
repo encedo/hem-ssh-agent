@@ -154,6 +154,29 @@ func TestPhoneWaitButtons(t *testing.T) {
 	}
 }
 
+// The tray's struck-through key: the next sign needs an approval first.
+func TestLocked(t *testing.T) {
+	for _, c := range []struct {
+		s    Status
+		down string
+		want bool
+	}{
+		{Status{State: "locked", Auth: "password"}, "", true},
+		{Status{State: "ready", Auth: "password"}, "", false},
+		{Status{State: "ready", Auth: "remote+password"}, "", true}, // the phone is asked
+		{Status{State: "waiting", Auth: "remote"}, "", true},
+		{Status{State: "ready", Auth: "remote", ExpiresAt: 1 << 40}, "", false},
+		{Status{State: "ready", Auth: "remote+password", Kept: true}, "", false},
+		{Status{State: "ready", Auth: "remote", ExpiresAt: 1 << 40}, "not running", true},
+		{Status{State: "unconfigured"}, "", true},
+	} {
+		u := &ui{last: c.s, seen: true, down: c.down}
+		if got := u.locked(); got != c.want {
+			t.Errorf("%+v %q: %v", c.s, c.down, got)
+		}
+	}
+}
+
 // One lifetime everywhere: Settings, Unlock, the phone.
 func TestSavedLifetime(t *testing.T) {
 	u := &ui{app: test.NewApp()}

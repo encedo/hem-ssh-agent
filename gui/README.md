@@ -120,3 +120,5 @@ alike and the bundle in `../target/dist/` (Linux also a `.deb` where
 scripts per user, autostart at logon included (`--no-autostart` on unix).
 The icon is encedo-wg-hsm's ring with a key in place of the dot: `icon.svg`;
 `icon.png` (1024 px) and `windows/icon.ico` are made from it.
+The macOS menu bar has a key alone (`tray-key.svg`), struck through while
+locked or without an agent (`tray-locked.svg`).
