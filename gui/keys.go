@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -114,8 +115,11 @@ type keySession struct {
 	// with (complete), seconds; 0: the phone's own.
 	ttl int
 	// wait: shown while the phone is asked (phonewait.go), its cancel ends
-	// the ask; the returned func closes it. nil: nothing shown.
-	wait func(cancel func()) func()
+	// the ask, its usePass too but for the password instead; the returned
+	// func closes it. nil: nothing shown.
+	wait func(cancel, usePass func()) func()
+	// askPass: the password typed in the window, put into pass; false: none.
+	askPass func(ctx context.Context) bool
 }
 
 func newKeySession(url string, pass []byte, phone bool) *keySession {
@@ -155,16 +159,37 @@ func (k *keySession) tokenFor(ctx context.Context, scopes []string, what string,
 	case err != nil:
 		return "", err
 	}
+	return k.byPhone(ctx, func(ask context.Context) (string, error) {
+		return k.c.AuthRemoteScopes(ask, scopes, hem.RemoteOpts{PollTimeout: phoneTimeout, Note: phoneNote(what), TTL: time.Duration(ttl) * time.Second})
+	}, func() (string, error) {
+		return k.c.AuthPasswordScopes(ctx, k.pass, scopes, 120)
+	})
+}
+
+// byPhone runs phone with the wait shown. Use password there ends it, asks
+// for the password and goes on with it: what was begun is not begun again.
+func (k *keySession) byPhone(ctx context.Context, phone func(context.Context) (string, error), password func() (string, error)) (string, error) {
 	ask, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var usePass atomic.Bool
+	hide := func() {}
 	if k.wait != nil {
-		defer k.wait(cancel)()
+		hide = k.wait(cancel, func() { usePass.Store(true); cancel() })
 	}
-	tok, err := k.c.AuthRemoteScopes(ask, scopes, hem.RemoteOpts{PollTimeout: phoneTimeout, Note: phoneNote(what), TTL: time.Duration(ttl) * time.Second})
-	if err != nil && ask.Err() != nil && ctx.Err() == nil {
-		return "", errCancelled // the person's Cancel, not the caller's deadline
+	tok, err := phone(ask)
+	hide()
+	if err == nil || ask.Err() == nil || ctx.Err() != nil {
+		return tok, err
 	}
-	return tok, err
+	if usePass.Load() && k.askPass != nil {
+		if k.askPass(ctx) {
+			return password()
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+	}
+	return "", errCancelled // the person's Cancel, not the caller's deadline
 }
 
 // search finds the HEM's SSH keys: the classic ones (descrClassic, Ed25519)

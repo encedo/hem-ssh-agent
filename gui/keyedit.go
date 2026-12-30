@@ -157,7 +157,7 @@ func (u *ui) run(pass []byte, busy string, act func(context.Context, *keySession
 	u.busy, u.message = true, busy
 	u.renderWindow()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), keysTimeout)
 		defer cancel()
 		err := act(ctx, ks)
 		fyne.Do(func() {

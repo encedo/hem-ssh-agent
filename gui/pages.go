@@ -1129,7 +1129,7 @@ func (u *ui) openKeys(addr string, setup bool) {
 		}
 	}
 	u.ks = newKeySession(addr, nil, s.Auth == "remote" || s.Auth == "remote+password")
-	u.ks.wait = u.windowPhoneWait
+	u.ks.wait, u.ks.askPass = u.windowPhoneWait, u.windowAskPass(u.ks)
 	u.ks.ttl = tokenTTL(u.savedLifetime(s))
 	u.page, u.message = pageKeys, ""
 	u.search()
@@ -1144,7 +1144,7 @@ func (u *ui) search() {
 	}
 	u.renderWindow()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), keysTimeout)
 		defer cancel()
 		keys, err := ks.search(ctx)
 		fyne.Do(func() {
@@ -1416,7 +1416,7 @@ func (u *ui) withPub(kid string, f func(hemKey)) {
 	u.busy, u.message = true, "Reading the public key..."
 	u.renderWindow()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), keysTimeout)
 		defer cancel()
 		one := []hemKey{u.hemKeys[i]}
 		_, err := ks.complete(ctx, one)
@@ -1609,7 +1609,7 @@ func (u *ui) onUseKeys() {
 	u.busy, u.message = true, "Reading the chosen keys..."
 	u.renderWindow()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), keysTimeout)
 		defer cancel()
 		tok, err := ks.complete(ctx, picked)
 		if errors.Is(err, errPasswordNeeded) {
@@ -1724,7 +1724,7 @@ func (u *ui) createKey(pass []byte) {
 	}
 	u.renderWindow()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), keysTimeout)
 		defer cancel()
 		k, err := ks.create(ctx, name, addr, scheme)
 		warn := ""

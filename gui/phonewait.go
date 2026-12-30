@@ -1,7 +1,8 @@
 package main
 
 // The phone wait (owner, 2026-12-16): while the phone is asked, a modal over
-// the window with the time left and Cancel; it closes by itself when the
+// the window with the time left, Use password (where the password is
+// allowed) and Cancel; it closes by itself when the
 // answer comes. Two waits show it: the window's own (keys flow: search, read,
 // make - keySession.token) and the agent's (a sign or Approve on phone -
 // the snapshot's pending, Cancel = Lock).
@@ -21,6 +22,10 @@ import (
 
 // phoneTimeout: how long the window asks the phone (AuthRemoteScopes).
 const phoneTimeout = 90 * time.Second
+
+// keysTimeout: one action of the keys flow, with the phone asked and then the
+// password typed.
+const keysTimeout = 4 * time.Minute
 
 // errCancelled: the person cancelled the phone wait.
 var errCancelled = errors.New("cancelled")
@@ -100,10 +105,19 @@ func (u *ui) hidePhoneWait(w *phoneWait) {
 // windowPhoneWait: the hook of keySession.token - the modal for the
 // window's own phone wait; the returned func closes it. Called off the Fyne
 // thread.
-func (u *ui) windowPhoneWait(cancel func()) func() {
+func (u *ui) windowPhoneWait(cancel, usePass func()) func() {
 	var w *phoneWait
 	until := time.Now().Add(phoneTimeout)
-	fyne.Do(func() { w = u.showPhoneWait(until, cancel) })
+	fyne.Do(func() {
+		var extra []fyne.CanvasObject
+		if s, _, _ := u.snapshot(); passwordAllowed(s) {
+			extra = append(extra, widget.NewButton("Use password", func() {
+				usePass()
+				u.hidePhoneWait(w)
+			}))
+		}
+		w = u.showPhoneWait(until, cancel, extra...)
+	})
 	return func() { fyne.Do(func() { u.hidePhoneWait(w) }) }
 }
 

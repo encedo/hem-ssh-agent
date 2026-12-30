@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 
 	hem "github.com/encedo/hem-sdk-go"
 )
@@ -50,6 +53,97 @@ func TestPasswordModal(t *testing.T) {
 	u.ks.refused(&hem.HemError{Status: 401})
 	if u.ks.pass != nil {
 		t.Fatal("a refused password is kept")
+	}
+}
+
+// Use password in the phone wait of the keys flow: the phone is no longer
+// asked, and the same action goes on with the password.
+func TestPhoneWaitUsePassword(t *testing.T) {
+	phone := func(ctx context.Context) (string, error) { <-ctx.Done(); return "", ctx.Err() }
+	password := func() (string, error) { return "by password", nil }
+	for _, c := range []struct {
+		name         string
+		press, typed bool
+		tok          string
+		err          error
+	}{
+		{"typed", true, true, "by password", nil},
+		{"password cancelled", true, false, "", errCancelled},
+		{"cancel", false, true, "", errCancelled},
+	} {
+		hidden, asked := false, false
+		k := &keySession{phone: true}
+		k.wait = func(cancel, usePass func()) func() {
+			if c.press {
+				usePass()
+			} else {
+				cancel()
+			}
+			return func() { hidden = true }
+		}
+		k.askPass = func(context.Context) bool { asked = true; return c.typed }
+		tok, err := k.byPhone(context.Background(), phone, password)
+		if tok != c.tok || !errors.Is(err, c.err) || !hidden || asked != c.press {
+			t.Errorf("%s: %q, %v, hidden %v, asked %v", c.name, tok, err, hidden, asked)
+		}
+	}
+	// An approval that came first counts.
+	k := &keySession{wait: func(_, usePass func()) func() { usePass(); return func() {} }}
+	if tok, err := k.byPhone(context.Background(), func(context.Context) (string, error) { return "by phone", nil }, password); tok != "by phone" || err != nil {
+		t.Errorf("approved: %q, %v", tok, err)
+	}
+}
+
+// The same in the window: the buttons themselves.
+func TestPhoneWaitButtons(t *testing.T) {
+	for _, auth := range []string{"remote+password", "remote"} {
+		u := &ui{app: test.NewApp()}
+		u.build()
+		u.last, u.seen = Status{State: "ready", Auth: auth, URL: "https://h"}, true
+		ks := newKeySession("https://h", nil, true)
+		ks.wait, ks.askPass = u.windowPhoneWait, u.windowAskPass(ks)
+		u.ks = ks
+		press := func(name string) bool {
+			top := u.win.Canvas().Overlays().Top()
+			if top == nil {
+				return false
+			}
+			for _, o := range test.LaidOutObjects(top) {
+				if b, ok := o.(*widget.Button); ok && b.Text == name {
+					test.Tap(b)
+					return true
+				}
+			}
+			return false
+		}
+		asking, end := make(chan struct{}), make(chan error, 1)
+		go func() {
+			_, err := ks.byPhone(context.Background(), func(ctx context.Context) (string, error) {
+				close(asking)
+				<-ctx.Done()
+				return "", ctx.Err()
+			}, func() (string, error) { return "", nil })
+			end <- err
+		}()
+		<-asking
+		if got := press("Use password"); got != (auth == "remote+password") {
+			t.Fatalf("%s: Use password there: %v", auth, got)
+		} else if !got {
+			if !press("Cancel") || !errors.Is(<-end, errCancelled) {
+				t.Fatal("Cancel")
+			}
+			continue
+		}
+		for i := 0; u.passOK == nil && i < 200; i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		u.pass.SetText("secret")
+		if !press("Approve") {
+			t.Fatal("no password modal")
+		}
+		if err := <-end; err != nil || string(ks.pass) != "secret" || u.win.Canvas().Overlays().Top() != nil {
+			t.Fatalf("%v, pass %q", err, ks.pass)
+		}
 	}
 }
 
