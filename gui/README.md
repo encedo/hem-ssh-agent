@@ -14,9 +14,9 @@ What it does:
 - The tray menu: the agent's state (locked, ready until when and where the
   token came from, waiting for the phone, not running), one action that
   follows it - *Start the agent*, *Set up...*, *Use password...* (while the
-  phone is asked), *Lock*, *Unlock* - then *Open window* and *Quit* (on macOS it stops the
-  agent too, and the app has no Dock icon: tray icon there, agent running). Everything else is in
-  the window.
+  phone is asked), *Lock*, *Unlock* - then *Open window* and *Quit* (on macOS
+  it stops the agent too, and the app has no Dock icon: tray icon there, agent
+  running). Everything else is in the window.
 - The window keeps one size; its footer says what went wrong in words, on
   one line (the raw error goes to stderr):
   - **Status**: the HEM, the keys the agent serves (each with a Copy menu;
