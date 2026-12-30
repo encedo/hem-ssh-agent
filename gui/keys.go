@@ -256,18 +256,25 @@ const (
 	pairYes
 )
 
-// phonePaired asks the HEM at url, without a token, for a paired phone's key.
-func phonePaired(ctx context.Context, url string) pairing {
+// phonePaired asks the HEM at url, without a token, for a paired phone's key;
+// names: the paired phones, by their labels.
+func phonePaired(ctx context.Context, url string) (p pairing, names string) {
 	c := hem.NewClient(url, hem.Config{DisableTokenCache: true})
 	entries, err := c.SearchKeysAll(ctx, "", []byte(phonePrefix), hem.SearchOpts{Match: hem.MatchPrefix})
 	var he *hem.HemError
 	switch {
 	case err == nil && len(entries) > 0:
-		return pairYes
+		var labels []string
+		for _, e := range entries {
+			if e.Label != "" {
+				labels = append(labels, e.Label)
+			}
+		}
+		return pairYes, strings.Join(labels, ", ")
 	case err == nil, errors.As(err, &he) && he.Status == 404:
-		return pairNone
+		return pairNone, ""
 	}
-	return pairUnknown
+	return pairUnknown, ""
 }
 
 var errNoPhone = errors.New("no phone is paired with the HEM")

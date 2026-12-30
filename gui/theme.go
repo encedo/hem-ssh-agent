@@ -154,4 +154,14 @@ func (encedoTheme) Font(s fyne.TextStyle) fyne.Resource { return theme.DefaultTh
 
 func (encedoTheme) Icon(n fyne.ThemeIconName) fyne.Resource { return theme.DefaultTheme().Icon(n) }
 
-func (encedoTheme) Size(n fyne.ThemeSizeName) float32 { return theme.DefaultTheme().Size(n) }
+// Size: rounder than the toolkit's own, as Encedo Bridge, to sit well inside a
+// macOS window. A pop-up reads the popup radius, not the dialog one.
+func (encedoTheme) Size(n fyne.ThemeSizeName) float32 {
+	switch n {
+	case theme.SizeNamePopupRadius, theme.SizeNameDialogRadius:
+		return 16
+	case theme.SizeNameButtonRadius, theme.SizeNameInputRadius, theme.SizeNameCardRadius:
+		return 8
+	}
+	return theme.DefaultTheme().Size(n)
+}

@@ -6,12 +6,9 @@ package main
 
 import (
 	"context"
-	"image/color"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -70,12 +67,7 @@ func (u *ui) askPassword(name string, then func(pass []byte), cancelled func()) 
 		done()
 		then(pass)
 	}
-	wide := canvas.NewRectangle(color.Transparent)
-	wide.SetMinSize(fyne.NewSize(320, 0))
-	h := heading("HEM password")
-	h.Alignment = fyne.TextAlignCenter
-	pop = widget.NewModalPopUp(container.NewPadded(container.NewVBox(wide, h, u.pass,
-		container.NewHBox(layout.NewSpacer(), widget.NewButton("Cancel", u.passCancel), ok, layout.NewSpacer()))), u.win.Canvas())
+	pop = u.modal(theme.LoginIcon(), "HEM password", []fyne.CanvasObject{u.pass}, widget.NewButton("Cancel", u.passCancel), ok)
 	pop.Show()
 	u.win.Canvas().Focus(u.pass)
 	return done

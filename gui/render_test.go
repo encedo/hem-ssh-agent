@@ -121,7 +121,7 @@ func TestRenderPages(t *testing.T) {
 	u.renderWindow()
 	shot("new-key-message")
 	u.message = ""
-	w := u.showPhoneWait(time.Now().Add(83*time.Second), func() {}, widget.NewButton("Use password", nil))
+	w := u.showPhoneWait(u.last.URL, time.Now().Add(83*time.Second), func() {}, widget.NewButton("Use password", nil))
 	shot("phone-wait")
 	u.hidePhoneWait(w)
 	u.created = &pq

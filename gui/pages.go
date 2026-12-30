@@ -71,6 +71,7 @@ type winState struct {
 	// when Settings opens.
 	phones     pairing
 	phonesAddr string
+	phoneNames string // the paired phones, for the wait
 	// sshUses: ssh -G names the agent for every host; sshKnown once asked.
 	sshUses, sshKnown bool
 	// missing: served keys the HEM no longer lists (sync.go), by kid;
@@ -168,7 +169,8 @@ func (u *ui) open(p page) {
 		u.notify("No window", noWindowHelp)
 		return
 	}
-	if u.win == nil {
+	first := u.win == nil
+	if first {
 		// Made only now: Fyne applies a settings change (any Fyne app's first
 		// start touches its settings directory) to every window, and on
 		// Windows a window that was never shown crashes it (setDarkMode on a
@@ -176,15 +178,29 @@ func (u *ui) open(p page) {
 		u.build()
 	}
 	u.go2(p)
-	// Centred - otherwise left to the window manager. A no-op on native
-	// Wayland, where the window cannot place or raise itself (gui/README.md).
-	u.win.CenterOnScreen()
+	if !first {
+		u.centre()
+	}
 	u.win.Show()
+	if first {
+		u.centre()
+	}
 	u.win.RequestFocus()
 	u.focus()
 	if s, seen, _ := u.snapshot(); p == pageStatus && seen && s.Pending != nil && s.Pending.Password {
 		u.askUnlock() // a sign waits for it
 	}
+}
+
+// centre puts the window in the middle of the screen - otherwise left to the
+// window manager. A no-op on native Wayland, where the window cannot place or
+// raise itself (gui/README.md). With the display asleep or none connected Fyne
+// finds no monitor and panics (from Encedo Bridge): the window then stays where
+// it is. Never before the first Show, which would run it itself, out of reach
+// of the recover.
+func (u *ui) centre() {
+	defer func() { _ = recover() }()
+	u.win.CenterOnScreen()
 }
 
 // go2 switches the page and draws it.
@@ -655,9 +671,9 @@ func (u *ui) onUnlock() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			p := phonePaired(ctx, s.URL)
+			p, names := phonePaired(ctx, s.URL)
 			u.do(func() {
-				u.phones, u.phonesAddr = p, s.URL
+				u.phones, u.phonesAddr, u.phoneNames = p, s.URL, names
 				if p == pairYes {
 					u.onUnlockPhone()
 				} else {
@@ -920,16 +936,16 @@ func (u *ui) askPhones(url string) {
 	if u.control == "" || url == "" || (url == u.phonesAddr && u.phones != pairUnknown) { // no agent (tests): not asked
 		return
 	}
-	u.phones, u.phonesAddr = pairUnknown, url
+	u.phones, u.phonesAddr, u.phoneNames = pairUnknown, url, ""
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		p := phonePaired(ctx, url)
+		p, names := phonePaired(ctx, url)
 		fyne.Do(func() {
 			if u.phonesAddr != url {
 				return // another HEM since
 			}
-			u.phones = p
+			u.phones, u.phoneNames = p, names
 			if u.page == pageSettings || u.page == pageNewKey || u.page == pageSignIn {
 				u.renderWindow()
 			}

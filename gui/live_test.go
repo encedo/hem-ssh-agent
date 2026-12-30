@@ -129,8 +129,8 @@ func TestLivePhonePaired(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	got := phonePaired(ctx, url)
-	t.Logf("%s: pairing %d (0 unknown, 1 none, 2 paired)", url, got)
+	got, names := phonePaired(ctx, url)
+	t.Logf("%s: pairing %d (0 unknown, 1 none, 2 paired) %q", url, got, names)
 	switch want := os.Getenv("HEM_PAIRED"); {
 	case want == "yes" && got != pairYes, want == "no" && got != pairNone:
 		t.Errorf("got %d, want %s", got, want)

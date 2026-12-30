@@ -1,22 +1,17 @@
 package main
 
 // The phone wait (owner, 2026-12-16): while the phone is asked, a modal over
-// the window with the time left, Use password (where the password is
-// allowed) and Cancel; it closes by itself when the
-// answer comes. Two waits show it: the window's own (keys flow: search, read,
+// the window with the phone's name, the time left, Cancel and Use password (where
+// the password is allowed); it closes by itself when the answer comes. Two waits show it: the window's own (keys flow: search, read,
 // make - keySession.token) and the agent's (a sign or Unlock -
 // the snapshot's pending, Cancel = Lock).
 
 import (
 	"errors"
 	"fmt"
-	"image/color"
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/canvas"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -33,60 +28,63 @@ var errCancelled = errors.New("cancelled")
 // phoneWait: one modal on the screen.
 type phoneWait struct {
 	pop  *widget.PopUp
-	left *widget.Label
 	stop chan struct{}
 }
 
-// showPhoneWait opens the modal (until zero: no count) with extra buttons
-// before Cancel; close it with hidePhoneWait. Call on the Fyne thread.
-func (u *ui) showPhoneWait(until time.Time, cancel func(), extra ...fyne.CanvasObject) *phoneWait {
+// showPhoneWait opens the modal for the HEM at url (until zero: no count) with extra buttons
+// after Cancel; close it with hidePhoneWait. Call on the Fyne thread.
+func (u *ui) showPhoneWait(url string, until time.Time, cancel func(), extra ...fyne.CanvasObject) *phoneWait {
 	if u.win == nil {
 		return nil
 	}
-	w := &phoneWait{left: widget.NewLabel(""), stop: make(chan struct{})}
-	w.left.Alignment = fyne.TextAlignCenter
+	w := &phoneWait{stop: make(chan struct{})}
+	which, left := centred(widget.NewLabel("")), centred(widget.NewLabel(""))
+	which.Truncation = fyne.TextTruncateEllipsis
+	left.Importance = widget.LowImportance
 	tick := func() {
-		if until.IsZero() {
-			return
+		// The phone's name may come later than the modal (askPhones).
+		name := ""
+		if u.phonesAddr == url {
+			name = u.phoneNames
 		}
-		d := max(time.Until(until).Round(time.Second), 0)
-		w.left.SetText(fmt.Sprintf("%d:%02d left", int(d.Minutes()), int(d.Seconds())%60))
+		which.SetText(name)
+		show(which, name != "")
+		if !until.IsZero() {
+			d := max(time.Until(until).Round(time.Second), 0)
+			left.SetText(fmt.Sprintf("%d:%02d left", int(d.Minutes()), int(d.Seconds())%60))
+		}
 	}
+	u.askPhones(url)
 	tick()
+	show(left, !until.IsZero())
 	cancelBtn := widget.NewButton("Cancel", func() {
 		cancel()
 		u.hidePhoneWait(w)
 	})
-	btns := container.NewHBox(append(extra, cancelBtn)...)
-	wide := canvas.NewRectangle(color.Transparent)
-	wide.SetMinSize(fyne.NewSize(300, 0))
-	content := container.NewVBox(
-		wide,
-		func() fyne.CanvasObject {
-			h := heading("Approve on your phone")
-			h.Alignment = fyne.TextAlignCenter
-			return h
-		}(),
-		w.left,
-		container.NewHBox(layout.NewSpacer(), btns, layout.NewSpacer()),
-	)
-	w.pop = widget.NewModalPopUp(container.NewPadded(content), u.win.Canvas())
+	w.pop = u.modal(phoneIcon, "Approve on your phone", []fyne.CanvasObject{which, left},
+		append([]fyne.CanvasObject{cancelBtn}, extra...)...)
 	w.pop.Show()
-	if !until.IsZero() {
-		go func() {
-			t := time.NewTicker(time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-w.stop:
-					return
-				case <-t.C:
-					fyne.Do(tick)
-				}
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-w.stop:
+				return
+			case <-t.C:
+				fyne.Do(tick)
 			}
-		}()
-	}
+		}
+	}()
 	return w
+}
+
+func show(o fyne.CanvasObject, on bool) {
+	if on {
+		o.Show()
+	} else {
+		o.Hide()
+	}
 }
 
 // hidePhoneWait closes the modal (again: nothing). Call on the Fyne thread.
@@ -116,7 +114,7 @@ func (u *ui) windowPhoneWait(cancel, usePass func()) func() {
 				u.hidePhoneWait(w)
 			}))
 		}
-		w = u.showPhoneWait(until, cancel, extra...)
+		w = u.showPhoneWait(u.ksAddr, until, cancel, extra...)
 	})
 	return func() { fyne.Do(func() { u.hidePhoneWait(w) }) }
 }
@@ -143,7 +141,7 @@ func (u *ui) syncAgentWait(s Status, seen bool) {
 				u.onUsePassword()
 			}))
 		}
-		u.agentWait = u.showPhoneWait(until, func() { u.waitDismissed = since; u.onLock() }, extra...)
+		u.agentWait = u.showPhoneWait(s.URL, until, func() { u.waitDismissed = since; u.onLock() }, extra...)
 	case !asking && u.agentWait != nil:
 		u.hidePhoneWait(u.agentWait)
 	}

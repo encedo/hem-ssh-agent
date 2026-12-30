@@ -76,7 +76,7 @@ func TestReadmeShots(t *testing.T) {
 		shot("keys")
 
 		// A new post-quantum key.
-		u.phones, u.phonesAddr = pairYes, url
+		u.phones, u.phonesAddr, u.phoneNames = pairYes, url, "My phone (Android)"
 		u.keyName.SetText("root servers")
 		u.keyType.SetSelected(pqc87.name)
 		u.keyAddr.SetText("root@core.example.com")
