@@ -51,15 +51,15 @@ bool bubbleShow(const char *title, const char *body, double seconds) {
         v.orientation = NSUserInterfaceLayoutOrientationVertical;
         v.alignment = NSLayoutAttributeLeading;
         v.spacing = 4;
-        v.edgeInsets = NSEdgeInsetsMake(12, 14, 12, 14);
         v.translatesAutoresizingMaskIntoConstraints = NO;
         HSABubbleView *root = [[HSABubbleView alloc] init];
         [root addSubview:v];
+        // The margins are constraints: the stack view's edgeInsets gave way at the sides.
         [NSLayoutConstraint activateConstraints:@[
-            [v.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-            [v.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-            [v.topAnchor constraintEqualToAnchor:root.topAnchor],
-            [v.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+            [v.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:14],
+            [v.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-14],
+            [v.topAnchor constraintEqualToAnchor:root.topAnchor constant:12],
+            [v.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-12],
         ]];
         NSViewController *c = [[NSViewController alloc] init];
         c.view = root;

@@ -342,7 +342,7 @@ func (u *ui) apply(s Status) {
 	if had {
 		switch {
 		case s.Pending != nil && (prev.Pending == nil || prev.Pending.Since != s.Pending.Since):
-			body := "ssh waits for it: " + s.Pending.Note
+			body := strings.TrimPrefix(s.Pending.Note, "SSH Agent · ") // the icon says who asks
 			if s.Auth == "remote+password" {
 				if runtime.GOOS == "darwin" {
 					body += "\nNo phone at hand? Click here." // the bubble opens the window
