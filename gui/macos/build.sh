@@ -33,11 +33,10 @@ arm64 | aarch64) arch=arm64 triple=aarch64-apple-darwin ;;
 *) echo "ARCH must be amd64 or arm64" >&2; exit 1 ;;
 esac
 out="$root/target/$triple/release"
-# What the programs ask for: the oldest macOS this Go runs on; without it, the
-# macOS they were built on. The app itself says 27.0 (Info.plist.in), which
-# GitHub's runners (macOS 26) do not have, and they run the programs to try them.
-export MACOSX_DEPLOYMENT_TARGET=13.0
-export CGO_CFLAGS="-O2 -g -mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
+# Systems up to two years old (owner, 2026-12-30), as Info.plist.in; without it
+# the window asks for the macOS it was built on.
+export MACOSX_DEPLOYMENT_TARGET=15.0
+export CGO_CFLAGS="-O2 -g -mmacosx-version-min=15.0" CGO_LDFLAGS="-mmacosx-version-min=15.0"
 
 echo "==> agent $build ($arch)"
 HEM_SSH_AGENT_COMMIT="$commit" cargo build --release --target "$triple" --manifest-path "$root/Cargo.toml"

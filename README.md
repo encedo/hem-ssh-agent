@@ -43,7 +43,7 @@ Releases ([docs/RELEASING.md](docs/RELEASING.md)) carry, for Linux and Windows
 on amd64 and arm64 and for macOS on Apple silicon:
 
 - `hem-ssh-agent-<version>-...`: the agent and the window, as a `.dmg`
-  (macOS 27 or later), a `-setup.exe` (Windows), a `.deb` and a `.rpm` (Linux);
+  (macOS 15 or later), a `-setup.exe` (Windows), a `.deb` and a `.rpm` (Linux);
 - `hem-ssh-agent-cli-...`: the command line alone (`.tar.gz`, `.zip`).
 
 Each push also builds them as GitHub Actions artifacts (kept 7 days). Release

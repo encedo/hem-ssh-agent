@@ -31,7 +31,7 @@ Twelve files and `SHA256SUMS`:
 
 | File | Platforms |
 |---|---|
-| `hem-ssh-agent-<version>-macos-arm64.dmg` | macOS 27 or later, Apple silicon |
+| `hem-ssh-agent-<version>-macos-arm64.dmg` | macOS 15 or later, Apple silicon |
 | `hem-ssh-agent-<version>-windows-<arch>-setup.exe` | Windows, amd64 and arm64 |
 | `hem-ssh-agent-<version>-linux-<arch>.deb`, `.rpm` | Linux, amd64 and arm64 (built on Ubuntu 22.04) |
 | `hem-ssh-agent-cli-<version>-<os>-<arch>.zip` / `.tar.gz` | the command line alone, all of the above (`.zip`: Windows) |
