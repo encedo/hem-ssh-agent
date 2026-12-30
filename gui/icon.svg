@@ -1,30 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- The boundary and what stays inside it. The ring is the module, the dot is
-       the key, and the key is inside. Nothing borrowed from the category's shared
-       vocabulary — no padlock, no shield, no globe, no keyhole — and it is the
-       window's status dot promoted to a mark, so the application and its icon say
-       the same thing in the same colours.
+  <!-- encedo-wg-hsm's mark - the ring is the module, what is inside stays
+       inside - with an SSH key in place of the dot (owner, 2026-12-30), so the
+       two applications can be told apart in one tray.
 
-       Proportioned at 16 px, where a tray draws it, and the constraint is the GAP
-       rather than the ring: the gap is what makes this containment instead of a
-       blob, and it is the first thing to close. Measured — at six units the gap
-       all but vanished, at three the ring broke up under antialiasing.
+       Drawn for the tray's 16 to 22 px: the key fills the ring, and it has two
+       teeth, thick and apart, so that they do not close into a block.
 
-       Everything outside is transparent, and the ground is a disc rather than a
-       rounded rectangle: the rectangle's corners showed as dark chips against a
-       tray that has its own background, which no icon controls.
+       Filled shapes only: Fyne does not scale a stroke's width with the size, so
+       the tray drew stroked lines too thin.
 
-       The disc runs a little past the ring on purpose. Flush with it, the light
-       ring met a light tray directly and disappeared into it, leaving a dark
-       blob with a green centre. A unit and a half of dark rim separates the mark
-       from whatever is behind it without bringing back a corner.
-
-       A viewBox and no width or height, deliberately. An icon theme's scalable
-       directory means "draw this at whatever size is asked for", but a loader
-       that finds an intrinsic size honours it: with width="64" the mark was
-       drawn 64 units across in the middle of a slot twice that, and reached the
-       dash as a small thing surrounded by space. -->
+       A viewBox and no width or height: a loader that finds an intrinsic size
+       honours it and draws the mark small in its slot. icon.png and
+       windows/icon.ico are made from this file. -->
   <circle cx="32" cy="32" r="27" fill="#0A0E0E"/>
-  <circle cx="32" cy="32" r="23.5" fill="none" stroke="#C7D4CF" stroke-width="4"/>
-  <circle cx="32" cy="32" r="7" fill="#47C6A3"/>
+  <circle cx="32" cy="32" r="25.5" fill="#C7D4CF"/>
+  <circle cx="32" cy="32" r="21.5" fill="#0A0E0E"/>
+  <g fill="#47C6A3">
+    <rect x="26" y="28.7" width="23.3" height="4.6" rx="2.3" ry="2.3"/>
+    <rect x="44.7" y="28.7" width="4.6" height="12.2" rx="2.3" ry="2.3"/>
+    <rect x="36.1" y="28.7" width="4.6" height="11" rx="2.3" ry="2.3"/>
+    <circle cx="22.4" cy="31" r="8.5"/>
+  </g>
+  <circle cx="22.4" cy="31" r="3.9" fill="#0A0E0E"/>
 </svg>

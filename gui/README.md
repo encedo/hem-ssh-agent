@@ -118,5 +118,5 @@ bundle scripts stamp both with `<version>+<commit>`.
 alike and the bundle in `../target/dist/` (Linux also a `.deb` where
 `dpkg-deb` is); `install` / `uninstall`
 scripts per user, autostart at logon included (`--no-autostart` on unix).
-The icons come from encedo-wg-hsm (`icon.svg`, `icon.png`,
-`windows/icon.ico`).
+The icon is encedo-wg-hsm's ring with a key in place of the dot: `icon.svg`;
+`icon.png` (1024 px) and `windows/icon.ico` are made from it.
