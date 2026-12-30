@@ -14,8 +14,7 @@ What it does:
 - The tray menu: the agent's state (locked, ready until when and where the
   token came from, waiting for the phone, not running), one action that
   follows it - *Start the agent*, *Set up...*, *Use password...* (while the
-  phone is asked), *Lock*, *Unlock...*, or *Approve on phone* when no
-  password is allowed - then *Open window* and *Quit* (on macOS it stops the
+  phone is asked), *Lock*, *Unlock* - then *Open window* and *Quit* (on macOS it stops the
   agent too, and the app has no Dock icon: tray icon there, agent running). Everything else is in
   the window.
 - The window keeps one size; its footer says what went wrong in words, on
@@ -33,16 +32,17 @@ What it does:
     public key, the git signer line, the fingerprint and the ssh command of its address, saves
     `~/.ssh/<label>.pub`, and edits or deletes the key. *New SSH key...* makes
     one: label, type, optional address.
-  - **Unlock**, **Sign in**: the password, then *Approve by password* and
-    *Approve by phone* (the latter only with a phone paired with the HEM).
-    Unlock also says for how long, this time.
+  - **Unlock** (here and in the tray menu) has no page: with a paired phone the
+    phone is asked at once, without one the password, in a modal over the
+    window. For how long is set in Settings.
+  - **Sign in**: the password, or *Approve by phone* with a paired phone.
   - **New SSH key**, **Edit**, **Delete**: one *Approve*. With a paired phone the
     phone is asked (that window has *Use password* and *Cancel*), without one
     the password, in a modal.
   - **Settings**: the HEM's address, how tokens are approved (password,
     phone, phone or password), how long an unlock lasts, appearance,
     start at login (macOS), *Test phone*, *Show log*.
-- While the phone is asked - for the agent (a sign, *Approve on phone*) or for
+- While the phone is asked - for the agent (a sign, *Unlock*) or for
   the window (the keys flow) - a modal counts down the time left, with Cancel
   (and *Use password* where the password is allowed); it closes when the phone
   answers. Every request carries a note the phone shows ("SSH Agent ·
@@ -57,7 +57,7 @@ What it does:
   window and hands over a fresh token before each expires, until Lock,
   `ssh-add -x` or Quit.
 - `auth = "remote+password"`: the phone first; *Use password...* stops asking
-  the phone and opens the Unlock page - the waiting `ssh` / `git` sign takes
+  the phone and asks for the password - the waiting `ssh` / `git` sign takes
   the token it hands over; closing the window ends that sign unsigned.
 - Without a tray (GNOME without an extension) the window stays open and
   closing it quits; a tray host that registers later (a login autostart
@@ -66,7 +66,7 @@ What it does:
   acceleration or with a broken 3D driver, some remote desktops): Fyne cannot
   open a window, so the window checks before it starts (a hidden window and
   one shader program, as Fyne makes them) and then never opens one - the tray
-  menu works, *Unlock...* and *Use password...* say to use `ssh-add -X` in a
+  menu works, *Unlock* and *Use password...* say to use `ssh-add -X` in a
   terminal instead.
 
 Flags: `-control`, `-config`, `-no-start`, `-theme system|dark|light` (default: Settings → Appearance), `-version`.
@@ -77,7 +77,7 @@ Linux (tested on Ubuntu 24.04 GNOME, Wayland session):
   set (`FYNE_PLATFORM=x11`, as Fyne itself does on GNOME). On native Wayland
   (`FYNE_PLATFORM=wayland`, or a session without XWayland) a window cannot
   centre or raise itself without an xdg-activation token, which a tray click
-  does not carry: *Unlock...* may open behind other windows, anywhere
+  does not carry: it may open behind other windows, anywhere
   (GNOME: `gsettings set org.gnome.mutter center-new-windows true` at least
   centres it). The display-scale correction (`scale_linux.go`) is skipped
   there: the compositor scales.

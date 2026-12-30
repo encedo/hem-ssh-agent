@@ -48,7 +48,6 @@ type page int
 
 const (
 	pageStatus page = iota
-	pageUnlock
 	pageSignIn
 	pageKeys
 	pageNewKey
@@ -62,13 +61,12 @@ const (
 
 // winState: what the window shows and what is typed into it (UI goroutine).
 type winState struct {
-	page      page
-	pass      *widget.Entry
-	unlockFor *widget.Select // Unlock: how long, this time (starts at Settings' choice)
-	approval  *widget.Select // Settings: how tokens are approved (auth)
-	lifetime  *widget.Select // Settings: how long an unlock lasts (ttl)
-	look      *widget.Select // Appearance: System, Light, Dark
-	atLogin   *widget.Check  // Settings: start at login (macOS so far)
+	page     page
+	pass     *widget.Entry
+	approval *widget.Select // Settings: how tokens are approved (auth)
+	lifetime *widget.Select // Settings: how long an unlock lasts (ttl)
+	look     *widget.Select // Appearance: System, Light, Dark
+	atLogin  *widget.Check  // Settings: start at login (macOS so far)
 	// phones: whether a phone is paired with the HEM at phonesAddr, asked
 	// when Settings opens.
 	phones     pairing
@@ -93,6 +91,9 @@ type winState struct {
 	busy    bool
 	// passOK: the password modal's main button while it is open (passmodal.go).
 	passOK func()
+	// passHide closes it, passCancel is its Cancel; unlocking: it is Unlock's.
+	passHide, passCancel func()
+	unlocking            bool
 	// appIcon: the application's; trayShown: the one in the tray now.
 	appIcon, trayShown fyne.Resource
 
@@ -121,7 +122,6 @@ func (u *ui) build() {
 	u.win.SetIcon(fyne.NewStaticResource("icon.png", iconPNG))
 	u.pass = widget.NewPasswordEntry()
 	u.pass.OnSubmitted = func(string) { u.submit() }
-	u.unlockFor = widget.NewSelect(nil, nil)
 	u.approval = widget.NewSelect(approvalLabels, func(string) {
 		if u.page == pageSettings {
 			u.offerLifetimes(u.lifetime, approvalName(u.approval.Selected), lifetimeSeconds(u.lifetime.Selected))
@@ -182,16 +182,15 @@ func (u *ui) open(p page) {
 	u.win.Show()
 	u.win.RequestFocus()
 	u.focus()
+	if s, seen, _ := u.snapshot(); p == pageStatus && seen && s.Pending != nil && s.Pending.Password {
+		u.askUnlock() // a sign waits for it
+	}
 }
 
 // go2 switches the page and draws it.
 func (u *ui) go2(p page) {
 	if p != pageSignIn && p != pageKeys && p != pageNewKey && p != pageCreated && p != pageEditKey && p != pageDeleteKey {
 		u.endKeys()
-	}
-	if p == pageUnlock && p != u.page {
-		s, _, _ := u.snapshot()
-		u.offerLifetimes(u.unlockFor, s.Auth, u.savedLifetime(s))
 	}
 	if p == pageSettings && p != u.page {
 		// What the agent uses now; changed only by Save.
@@ -231,7 +230,7 @@ func (u *ui) focus() {
 		return
 	}
 	switch u.page {
-	case pageUnlock, pageSignIn, pageTestPhone:
+	case pageSignIn, pageTestPhone:
 		u.win.Canvas().Focus(u.pass)
 	case pageNewKey:
 		u.win.Canvas().Focus(u.keyName)
@@ -240,15 +239,11 @@ func (u *ui) focus() {
 	}
 }
 
-// homePage: not set up - the setup; locked with a password - Unlock;
-// otherwise the state.
+// homePage: not set up - the setup; otherwise the state.
 func (u *ui) homePage() page {
 	s, seen, _ := u.snapshot()
-	switch {
-	case seen && s.State == "unconfigured" && canChoose(s):
+	if seen && s.State == "unconfigured" && canChoose(s) {
 		return pageSetup
-	case seen && canUnlock(s) && passwordAllowed(s):
-		return pageUnlock
 	}
 	return pageStatus
 }
@@ -260,8 +255,6 @@ func (u *ui) submit() {
 		return
 	}
 	switch u.page {
-	case pageUnlock:
-		u.onUnlock()
 	case pageSignIn:
 		u.onSignIn()
 	case pageNewKey:
@@ -294,6 +287,9 @@ func (u *ui) closeWindow() {
 		return
 	}
 	u.win.Hide()
+	if u.passCancel != nil {
+		u.passCancel()
+	}
 	u.endKeys()
 	u.pass.SetText("")
 	if s, seen, _ := u.snapshot(); seen && s.Pending != nil && s.Pending.Password {
@@ -336,8 +332,7 @@ func (u *ui) renderMenu() {
 // menuAction: the tray's one action for the state - start the agent when it
 // is down, Set up while there are no keys, Use password while the phone is
 // asked (no phone at hand), Lock while there is something to lock, otherwise
-// Unlock (the password page offers the phone too) or, without a password,
-// Approve on phone. nil when there is nothing to do.
+// Unlock (onUnlock). nil when there is nothing to do.
 func (u *ui) menuAction(s Status, seen bool, down string) *fyne.MenuItem {
 	switch {
 	case down != "" && u.agentArgs != nil:
@@ -350,10 +345,8 @@ func (u *ui) menuAction(s Status, seen bool, down string) *fyne.MenuItem {
 		return fyne.NewMenuItem("Use password...", u.onUsePassword)
 	case u.canLock(s, seen):
 		return fyne.NewMenuItem("Lock", u.onLock)
-	case canUnlock(s) && passwordAllowed(s):
-		return fyne.NewMenuItem("Unlock...", func() { u.open(pageUnlock) })
-	case canUnlockPhone(s):
-		return fyne.NewMenuItem("Approve on phone", u.onUnlockPhone)
+	case canUnlock(s) || canUnlockPhone(s):
+		return fyne.NewMenuItem("Unlock", u.onUnlock)
 	}
 	return nil
 }
@@ -367,14 +360,12 @@ func (u *ui) renderWindow() {
 	s, seen, _ := u.snapshot()
 	u.syncAgentWait(s, seen)
 	// Unlocked meanwhile (the phone, ssh-add -X): nothing left to unlock.
-	if u.page == pageUnlock && seen && !canUnlock(s) && !u.busy {
-		u.page = pageStatus
+	if u.unlocking && u.passHide != nil && seen && !canUnlock(s) {
+		u.passHide()
 	}
 	var title string
 	var c fyne.CanvasObject
 	switch u.page {
-	case pageUnlock:
-		title, c = "Unlock", u.unlockPage(s)
 	case pageSignIn:
 		title, c = "Sign in to the HEM", u.signInPage(s)
 	case pageKeys:
@@ -601,37 +592,22 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 		bs = append(bs, primary("Set up...", func() { u.go2(pageSetup) }))
 	case u.canLock(s, seen):
 		bs = append(bs, primary("Lock", u.onLock))
-	case seen && canUnlock(s) && passwordAllowed(s):
-		// The Unlock page offers the password and the phone alike.
-		bs = append(bs, primary("Unlock...", func() { u.go2(pageUnlock) }))
-	case seen && canUnlockPhone(s):
-		bs = append(bs, primary("Approve by phone", u.onUnlockPhone)) // the phone only
+	case seen && (canUnlock(s) || canUnlockPhone(s)):
+		b := primary("Unlock", u.onUnlock)
+		if u.busy {
+			b.Disable()
+		}
+		bs = append(bs, b)
 	}
 	return frame(container.NewVScroll(body), u.buttons(nil, bs...))
 }
 
 // --- Unlock ---
 
-func (u *ui) unlockPage(s Status) fyne.CanvasObject {
-	var phone func()
-	hint := ""
-	if canUnlockPhone(s) && u.phonePaired(s.URL) {
-		phone, hint = u.onUnlockPhone, "The phone may choose another time."
-	}
-	body := vbox(muted(host(s.URL)), form(field("Password", u.pass, ""), field("Unlock for", u.unlockFor, hint)))
-	return frame(body, u.approveButtons(func() { u.go2(pageStatus) }, "Unlock", u.onUnlock, phone))
-}
-
-// approveButtons: the footer of a page that asks for the password - Cancel,
-// then Approve by password and Approve by phone, both green, named alike
-// (owner, 2026-12-16); without the phone (none paired, or not this mode) one
-// button, named single.
+// approveButtons: the footer of Sign in - Cancel, then Approve by password
+// and Approve by phone, both green, named alike (owner, 2026-12-16); without
+// the phone (none paired, or not this mode) one button, named single.
 func (u *ui) approveButtons(cancel func(), single string, byPass, byPhone func()) fyne.CanvasObject {
-	return u.approveButtonsAs(widget.HighImportance, cancel, single, byPass, byPhone)
-}
-
-// approveButtonsAs: approveButtons in another colour (Delete: red).
-func (u *ui) approveButtonsAs(imp widget.Importance, cancel func(), single string, byPass, byPhone func()) fyne.CanvasObject {
 	bs := []fyne.CanvasObject{widget.NewButton("Cancel", cancel)}
 	if byPhone == nil {
 		bs = append(bs, primary(single, byPass))
@@ -645,7 +621,6 @@ func (u *ui) approveButtonsAs(imp widget.Importance, cancel func(), single strin
 		}), primary("Approve by phone", byPhone))
 	}
 	for _, b := range bs[1:] {
-		b.(*widget.Button).Importance = imp
 		if u.busy {
 			b.(*widget.Button).Disable()
 		}
@@ -660,28 +635,75 @@ func (u *ui) phonePaired(url string) bool {
 	return u.phonesAddr == url && u.phones == pairYes
 }
 
+// onUnlock, from the tray and the window alike (owner, 2026-12-30): with a
+// phone paired it is asked at once - the bubble says so, an open window counts
+// down - else the window asks for the password. For how long: Settings.
 func (u *ui) onUnlock() {
 	s, seen, _ := u.snapshot()
+	switch {
+	case u.busy || !seen:
+	case !passwordAllowed(s):
+		if canUnlockPhone(s) {
+			u.onUnlockPhone()
+		}
+	case !canUnlock(s):
+	case !canUnlockPhone(s): // the password only
+		u.unlockByPassword()
+	case u.phonePaired(s.URL):
+		u.onUnlockPhone()
+	default: // not known yet, or none when last asked
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			p := phonePaired(ctx, s.URL)
+			u.do(func() {
+				u.phones, u.phonesAddr = p, s.URL
+				if p == pairYes {
+					u.onUnlockPhone()
+				} else {
+					u.unlockByPassword()
+				}
+			})
+		}()
+	}
+}
+
+// unlockByPassword: the window, with the password's modal over it.
+func (u *ui) unlockByPassword() {
+	u.open(pageStatus)
+	u.askUnlock()
+}
+
+// askUnlock: the modal; after a failed login again. Cancel ends a sign that
+// waits for the password, as Lock does.
+func (u *ui) askUnlock() {
+	if u.askPassword("Unlock", u.unlockWith, func() {
+		if s, seen, _ := u.snapshot(); seen && s.Pending != nil && s.Pending.Password {
+			u.onLock()
+		}
+	}) != nil {
+		u.unlocking = true
+	}
+}
+
+func (u *ui) unlockWith(pass []byte) {
+	s, seen, _ := u.snapshot()
 	if u.busy || !seen || !passwordAllowed(s) || !canUnlock(s) {
+		clear(pass)
 		return
 	}
-	if u.pass.Text == "" {
-		u.message = humanError(errNoPassword)
-		u.renderWindow()
-		return
-	}
-	pass := []byte(u.pass.Text)
-	secs := lifetimeSeconds(u.unlockFor.Selected)
-	u.pass.SetText("")
 	u.busy, u.message = true, "Logging in to the HEM..."
 	u.renderWindow()
 	go func() {
-		exp, err := u.login(s, pass, secs)
+		exp, err := u.login(s, pass, u.savedLifetime(s))
 		fyne.Do(func() {
 			u.busy = false
 			if err != nil {
 				u.message = "Not unlocked: " + humanError(err)
 				u.renderWindow()
+				if u.page == pageStatus {
+					u.askUnlock()
+				}
 				return
 			}
 			u.go2(pageStatus)
@@ -696,26 +718,16 @@ func (u *ui) onUnlock() {
 }
 
 // onUnlockPhone: the agent asks the phone for a token now, so that the next
-// ssh does not wait for it (remote modes).
+// ssh does not wait for it (remote modes). The bubble, and the countdown of an
+// open window, come with the state (apply).
 func (u *ui) onUnlockPhone() {
-	req := Request{Op: "unlock_phone"}
-	if u.win != nil && u.page == pageUnlock {
-		req.TTL = tokenTTL(lifetimeSeconds(u.unlockFor.Selected))
-	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := ask(ctx, u.control, req)
-		u.do(func() {
-			if err != nil {
-				u.notify("Phone not asked", humanError(err))
-				return
-			}
-			// The bubble comes with the state (apply).
-			if u.win != nil && u.page == pageUnlock {
-				u.go2(pageStatus)
-			}
-		})
+		if _, err := ask(ctx, u.control, Request{Op: "unlock_phone"}); err != nil {
+			msg := humanError(err)
+			u.do(func() { u.notify("Phone not asked", msg) })
+		}
 	}()
 }
 
@@ -918,7 +930,7 @@ func (u *ui) askPhones(url string) {
 				return // another HEM since
 			}
 			u.phones = p
-			if u.page == pageSettings || u.page == pageNewKey || u.page == pageUnlock || u.page == pageSignIn {
+			if u.page == pageSettings || u.page == pageNewKey || u.page == pageSignIn {
 				u.renderWindow()
 			}
 		})

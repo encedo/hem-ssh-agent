@@ -154,6 +154,41 @@ func TestPhoneWaitButtons(t *testing.T) {
 	}
 }
 
+// Unlock without a page of its own: the password's modal, gone once
+// unlocked another way; a paired phone is asked instead.
+func TestUnlockAsks(t *testing.T) {
+	u := &ui{app: test.NewApp(), control: "/nonexistent/hsa-test"}
+	u.build()
+	u.last, u.seen = Status{State: "locked", Auth: "password", URL: "https://h"}, true
+	u.onUnlock()
+	if u.passOK == nil || !u.unlocking {
+		t.Fatal("no modal")
+	}
+	u.passCancel()
+	if u.passOK != nil || u.unlocking || u.win.Canvas().Overlays().Top() != nil {
+		t.Fatal("Cancel left the modal")
+	}
+	u.onUnlock()
+	u.last.State = "ready" // ssh-add -X meanwhile
+	u.renderWindow()
+	if u.passOK != nil || u.win.Canvas().Overlays().Top() != nil {
+		t.Fatal("the modal stays although unlocked")
+	}
+	u.last = Status{State: "ready", Auth: "remote+password", URL: "https://h"}
+	u.phonesAddr, u.phones = "https://h", pairYes
+	u.onUnlock()
+	if u.passOK != nil {
+		t.Fatal("the password asked for although a phone is paired")
+	}
+	// Use password, or a sign that waits for the password: opening asks.
+	u.last.Pending = &Pending{Since: 1, Password: true}
+	u.open(pageStatus)
+	if u.passOK == nil {
+		t.Fatal("a sign waits for the password, not asked for")
+	}
+	u.passHide()
+}
+
 // The tray's struck-through key: the next sign needs an approval first.
 func TestLocked(t *testing.T) {
 	for _, c := range []struct {

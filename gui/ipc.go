@@ -79,7 +79,7 @@ func canChoose(s Status) bool {
 	return !s.KeysFixed && s.Chosen != ""
 }
 
-// canUnlockPhone: Approve on phone does something - a phone mode, set up, no
+// canUnlockPhone: Unlock by phone does something - a phone mode, set up, no
 // token, the phone not asked yet.
 func canUnlockPhone(s Status) bool {
 	return (s.Auth == "remote" || s.Auth == "remote+password") && s.State != "unconfigured" &&
@@ -111,7 +111,7 @@ func passwordAllowed(s Status) bool {
 	return s.Auth == "password" || s.Auth == "remote+password"
 }
 
-// canUnlock: Unlock... does something now - password mode while locked; with
+// canUnlock: Unlock does something now - password mode while locked; with
 // the phone first, while there is no token (the phone would be asked).
 func canUnlock(s Status) bool {
 	if s.State == "unconfigured" {

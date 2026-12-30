@@ -109,12 +109,13 @@ func TestRenderPages(t *testing.T) {
 	u.phones = pairNone // else the phone is asked
 	u.onCreateKey()     // the password, in its modal
 	shot("new-key-password")
-	u.win.Canvas().Overlays().Top().Hide()
-	u.passOK = nil
+	u.passHide()
 	u.last.State, u.last.ExpiresAt = "locked", 0
 	u.phones, u.phonesAddr = pairYes, u.last.URL
-	u.go2(pageUnlock)
+	u.go2(pageStatus)
+	u.askUnlock()
 	shot("unlock")
+	u.passHide()
 	u.page = pageNewKey
 	u.message = "Key not made: the HEM does not allow this with that login."
 	u.renderWindow()

@@ -717,7 +717,10 @@ func (u *ui) handOverToken(c *hem.Client, s Status, pass []byte) (time.Time, err
 // request is withdrawn) and the waiting sign takes the token this window
 // hands over after Unlock.
 func (u *ui) onUsePassword() {
-	u.present()
+	if s, _, _ := u.snapshot(); s.Pending != nil {
+		u.waitDismissed = s.Pending.Since // no countdown under the password
+	}
+	u.unlockByPassword()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

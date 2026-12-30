@@ -92,11 +92,11 @@ Two ways to get one, both from hem-sdk-rust:
   while the phone is asked; control op `use_password`) stops the wait at
   once - the request is dropped and hem-sdk-rust withdraws it on the broker
   (`DELETE /notify/event/{id}`), so the phone stops showing it and a late
-  answer changes nothing - and opens the Unlock window. The waiting signs
+  answer changes nothing - and opens the window with the password's modal. The waiting signs
   are held, not failed: they take the token the window hands over, up to
   `approve_timeout` from the click, so `ssh` / `git commit` finish without
   a retry; Lock or closing the window ends them unsigned at once. A token
-  handed over while the phone is asked (the window's *Unlock...* or
+  handed over while the phone is asked (the window's *Unlock* or
   `ssh-add -X`) ends the phone wait the same way. Password tokens live
   `ttl`, phone tokens the phone's lifetime; after a password token expires
   the phone is asked again, unless it was unlocked *Until Lock*
@@ -165,8 +165,7 @@ expires, new signs fail until the window - or `ssh-add -X` - gives another;
 the agent has nothing to renew it with. A window from a different build is
 refused a `token` (`build` names both).
 
-**One lifetime** (owner, 2026-12-30): *Unlock for* in Settings (`ttl`), and on
-the Unlock page for this time. A password token lives that long; the phone is
+**One lifetime** (owner, 2026-12-30): *Unlock for* in Settings (`ttl`). A password token lives that long; the phone is
 asked for it (`ttl=` in the request's ctx, `unlock_phone` with `ttl`) and its
 answer decides - the window shows the token's own expiry.
 

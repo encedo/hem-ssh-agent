@@ -4,7 +4,7 @@ package main
 // the window with the time left, Use password (where the password is
 // allowed) and Cancel; it closes by itself when the
 // answer comes. Two waits show it: the window's own (keys flow: search, read,
-// make - keySession.token) and the agent's (a sign or Approve on phone -
+// make - keySession.token) and the agent's (a sign or Unlock -
 // the snapshot's pending, Cancel = Lock).
 
 import (

@@ -54,10 +54,11 @@ func (u *ui) askPassword(name string, then func(pass []byte), cancelled func()) 
 	u.pass.SetText("")
 	var pop *widget.PopUp
 	done := func() {
-		u.passOK = nil
+		u.passOK, u.passHide, u.passCancel, u.unlocking = nil, nil, nil, false
 		u.pass.SetText("")
 		pop.Hide()
 	}
+	u.passHide, u.passCancel = done, func() { done(); cancelled() }
 	ok := primary(name, func() { u.passOK() })
 	ok.Disable()
 	u.pass.OnChanged = func(t string) { enable(ok, t != "") }
@@ -74,7 +75,7 @@ func (u *ui) askPassword(name string, then func(pass []byte), cancelled func()) 
 	h := heading("HEM password")
 	h.Alignment = fyne.TextAlignCenter
 	pop = widget.NewModalPopUp(container.NewPadded(container.NewVBox(wide, h, u.pass,
-		container.NewHBox(layout.NewSpacer(), widget.NewButton("Cancel", func() { done(); cancelled() }), ok, layout.NewSpacer()))), u.win.Canvas())
+		container.NewHBox(layout.NewSpacer(), widget.NewButton("Cancel", u.passCancel), ok, layout.NewSpacer()))), u.win.Canvas())
 	pop.Show()
 	u.win.Canvas().Focus(u.pass)
 	return done
