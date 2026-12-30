@@ -170,6 +170,9 @@ func main() {
 	}
 	bubbleClick = func() { u.open(pageStatus) }
 	go u.follow()
+	if u.trayUp {
+		a.Lifecycle().SetOnStarted(trayOnly)
+	}
 	a.Run()
 	u.stopAgent()
 }

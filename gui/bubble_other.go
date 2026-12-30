@@ -9,3 +9,5 @@ var bubbleClick func()
 func showBubble(string, string, float64) bool { return false }
 
 func hideBubble() {}
+
+func trayOnly() {}

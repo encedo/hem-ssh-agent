@@ -86,3 +86,8 @@ bool bubbleShow(const char *title, const char *body, double seconds) {
 void bubbleHide(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ bubbleShown++; [bubble close]; });
 }
+
+void trayOnly(void) {
+    void (^set)(void) = ^{ [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; };
+    if ([NSThread isMainThread]) set(); else dispatch_async(dispatch_get_main_queue(), set);
+}

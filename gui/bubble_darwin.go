@@ -11,6 +11,7 @@ package main
 #include <stdlib.h>
 bool bubbleShow(const char *title, const char *body, double seconds);
 void bubbleHide(void);
+void trayOnly(void);
 */
 import "C"
 
@@ -41,3 +42,8 @@ func showBubble(title, body string, secs float64) bool {
 }
 
 func hideBubble() { C.bubbleHide() }
+
+// trayOnly: no Dock icon, the tray icon alone says that the agent runs
+// (owner, 2026-12-30). Once Fyne has started: GLFW puts the app in the Dock,
+// whatever LSUIElement in Info.plist says.
+func trayOnly() { C.trayOnly() }
