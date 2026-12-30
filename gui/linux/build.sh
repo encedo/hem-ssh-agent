@@ -59,6 +59,8 @@ tar -C "$root/target/dist" -czf "$root/target/dist/$cli.tar.gz" "$cli"
 echo "==> target/dist/$cli.tar.gz"
 
 # The packages: both programs in /usr/bin, the menu entry and the icon.
+# nfpm needs a newer Go than the window does: GOTOOLCHAIN=auto fetches it, for
+# nfpm alone (CI's setup-go says local).
 pkg="$root/target/dist/pkg-linux-$arch"
 rm -rf "$pkg"
 mkdir -p "$pkg"
@@ -66,7 +68,7 @@ cp "$root/target/release/hem-ssh-agent" "$root/target/release/hem-ssh-agent-gui"
 sed 's|^Exec=.*|Exec=/usr/bin/hem-ssh-agent-gui|' "$here/hem-ssh-agent.desktop" > "$pkg/hem-ssh-agent.desktop"
 for kind in deb rpm; do
 	(cd "$root" && VERSION="$version" ARCH="$arch" BIN="target/dist/pkg-linux-$arch" \
-		go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 package \
+		GOTOOLCHAIN=auto go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 package \
 		-f gui/linux/nfpm.yaml -p "$kind" -t "target/dist/$name.$kind")
 	echo "==> target/dist/$name.$kind"
 done
