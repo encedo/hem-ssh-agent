@@ -188,7 +188,8 @@ again. macOS judges the agent's local network connections by the window that
 started it and refuses them once that window has quit ("no route", whatever
 Settings say): a new window replaces such an agent (`gui/orphan_darwin.go`) -
 at once when it holds no token or is another build (an update), otherwise at
-its first `no_route`.
+its first `no_route`. So on macOS Quit stops the agent the window started; on
+Windows and Linux the agent runs on.
 `-no-start` turns it off. `install` (Windows) puts the window in the
 Run key when it sits next to `hem-ssh-agent.exe`, else the agent; Linux
 and macOS log on through `gui/linux` (XDG autostart) and `gui/macos`

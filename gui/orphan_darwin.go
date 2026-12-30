@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,10 +21,10 @@ import (
 // from the local network whatever Settings say (no route), until a window
 // starts it again.
 
-// orphanAgent: the pid of the running agent when an earlier window of this
-// very app left it behind; 0 for one with a live parent, or started another
-// way (a terminal, launchd, another copy).
-func (u *ui) orphanAgent() int {
+// ownAgent: the pid of the running agent when a window of this very app
+// started it and its parent is one of parents (1: that window is gone); 0 for
+// one started another way (a terminal, launchd, another copy).
+func (u *ui) ownAgent(parents ...int) int {
 	if u.agentArgs == nil {
 		return 0
 	}
@@ -43,18 +44,19 @@ func (u *ui) orphanAgent() int {
 		return 0
 	}
 	out, err := exec.CommandContext(ctx, "/bin/ps", "-ww", "-o", "ppid=,command=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil || !leftBehind(string(out), filepath.Join(filepath.Dir(exe), "hem-ssh-agent"), u.agentArgs) {
+	if err != nil || !startedByUs(string(out), filepath.Join(filepath.Dir(exe), "hem-ssh-agent"), u.agentArgs, parents...) {
 		return 0
 	}
 	return pid
 }
 
-// leftBehind: ps's "ppid command" line is an agent as startAgent runs it,
-// whose window is gone.
-func leftBehind(ps, agent string, args []string) bool {
+// startedByUs: ps's "ppid command" line is an agent as startAgent runs it,
+// with one of these parents.
+func startedByUs(ps, agent string, args []string, parents ...int) bool {
 	ppid, command, ok := strings.Cut(strings.TrimSpace(ps), " ")
 	want := strings.Join(append(append([]string{agent}, args...), "--log-file", agentLog()), " ")
-	return ok && ppid == "1" && strings.TrimSpace(command) == want
+	parent, err := strconv.Atoi(ppid)
+	return ok && err == nil && slices.Contains(parents, parent) && strings.TrimSpace(command) == want
 }
 
 func peerPID(c net.Conn) (int, error) {
@@ -78,11 +80,31 @@ func peerPID(c net.Conn) (int, error) {
 func (u *ui) replaceOrphan() bool {
 	u.replacing.Lock()
 	defer u.replacing.Unlock()
-	pid := u.orphanAgent()
+	pid := u.ownAgent(1)
 	if pid == 0 {
 		return false
 	}
 	log.Printf("hem-ssh-agent-gui: restarting the agent (pid %d): its window is gone, macOS keeps it from the local network", pid)
+	if !u.terminate(pid) {
+		return false
+	}
+	u.startAgent()
+	return true
+}
+
+// stopAgent: Quit ends the agent too (owner, 2026-12-30). Left behind it
+// could not reach a HEM on the local network, and the Dock kept showing the
+// app as running in the background.
+func (u *ui) stopAgent() {
+	u.replacing.Lock()
+	defer u.replacing.Unlock()
+	if pid := u.ownAgent(os.Getpid(), 1); pid != 0 {
+		u.terminate(pid)
+	}
+}
+
+// terminate stops the agent and waits until it is gone.
+func (u *ui) terminate(pid int) bool {
 	u.mu.Lock()
 	u.started = true // follow does not start one too
 	u.mu.Unlock()
@@ -96,6 +118,5 @@ func (u *ui) replaceOrphan() bool {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	u.startAgent()
 	return true
 }

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestLeftBehind(t *testing.T) {
+func TestStartedByUs(t *testing.T) {
 	const agent = "/Applications/HEM SSH agent.app/Contents/MacOS/hem-ssh-agent"
 	args := []string{"run"}
 	line := agent + " run --log-file " + agentLog()
@@ -19,9 +19,12 @@ func TestLeftBehind(t *testing.T) {
 		"    1 " + agent + " --config x " + line: false,
 		"":                                       false,
 	} {
-		if got := leftBehind(ps, agent, args); got != want {
+		if got := startedByUs(ps, agent, args, 1); got != want {
 			t.Errorf("%q: %v", ps, got)
 		}
+	}
+	if !startedByUs("  812 "+line, agent, args, 812, 1) { // Quit: this window's own
+		t.Error("own agent not found")
 	}
 }
 

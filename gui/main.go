@@ -171,6 +171,7 @@ func main() {
 	bubbleClick = func() { u.open(pageStatus) }
 	go u.follow()
 	a.Run()
+	u.stopAgent()
 }
 
 const noWindowHelp = "This computer has no OpenGL (a virtual machine without 3D acceleration, " +
