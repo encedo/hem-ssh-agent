@@ -7,13 +7,14 @@ the macOS app and attaches the files to a **draft** GitHub Release. Publishing t
 
 ## Steps
 
-1. Set the version in `Cargo.toml` and `gui/ipc.go` (`var version`); the
-   build scripts refuse to build when the two differ.
+1. Set the version in `Cargo.toml`, `gui/ipc.go` (`var version`) and
+   `gui/FyneApp.toml`; the
+   build scripts refuse to build when the first two differ.
 2. Commit, push `main`, wait for CI to go green.
 3. Tag and push the tag:
 
    ```sh
-   git tag v0.1.0 && git push origin v0.1.0
+   git tag v0.3.0 && git push origin v0.3.0
    ```
 
    The tag has to name the version (`v<version>`, or `v<version>-rc1` for a

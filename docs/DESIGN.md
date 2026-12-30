@@ -363,8 +363,8 @@ Windows 2.56 (bundled OpenSSH 10.5p1):
    (2026-11-22; Pageant stays off beside a running Pageant).
 4. Linux: unix socket (`SSH_AUTH_SOCK`), then macOS. macOS checked
    2026-11-22 (CLI, ssh, SSHSIG, git signing, the GUI's live test).
-5. Post-quantum keys (`ssh-mldsa44-ed25519`) - **done** (2026-12-16),
-   tested against OpenSSH 10.5 and 10.6.
+5. Post-quantum keys, both hybrid types of OpenSSH 10.7 - **done**
+   (`ssh-mldsa44-ed25519` 2026-12-16, `ssh-mldsa87-p384` 2026-12-28).
 6. Releases: `release.yml`, Windows signed through Azure Artifact Signing,
    macOS Developer ID signed and notarized, a `.deb` for Linux - v0.1.0
    released unsigned (2026-12-17); the signing jobs wait for the

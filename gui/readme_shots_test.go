@@ -53,30 +53,33 @@ func TestReadmeShots(t *testing.T) {
 		laptop := hemKey{KID: "4f1d2c7a9e0b3c5d6e7f8a9b0c1d2e3f", Label: "laptop", PubKey: ed}
 		pq := hemKey{KID: "9a8b7c6d5e4f30211203f4e5d6c7b8a9", Label: "prod servers", PubKey: bytes.Repeat([]byte{0x3c}, mldsa44PK),
 			KID2: "11223344556677889900aabbccddeeff", PubKey2: bytes.Repeat([]byte{0x7e}, 32), Addr: "deploy@prod.example.com"}
+		strong := hemKey{KID: "5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f", Label: "root servers", PubKey: bytes.Repeat([]byte{0x4b}, pqc87.dsaPK),
+			KID2: "00ffeeddccbbaa998877665544332211", PubKey2: bytes.Repeat([]byte{0x02}, 97), Addr: "root@core.example.com", Scheme: pqc87}
 		line := func(k hemKey) string { l, _ := opensshLine(k); return l }
 
-		// Status: ready, approved on the phone, two keys.
+		// Status: ready, approved on the phone, three keys.
 		u.last, u.seen = Status{State: "ready", Auth: "remote+password", URL: url, Chosen: "chosen.toml", Source: "phone",
 			ExpiresAt: time.Now().Add(14 * time.Minute).Unix(),
 			Keys: []KeyInfo{{Kid: laptop.KID, Comment: laptop.Label, Public: line(laptop)},
-				{Kid: pq.KID, Kid2: pq.KID2, Comment: pq.Label, Public: line(pq)}}}, true
+				{Kid: pq.KID, Kid2: pq.KID2, Comment: pq.Label, Public: line(pq)},
+				{Kid: strong.KID, Kid2: strong.KID2, Comment: strong.Label, Public: line(strong)}}}, true
 		u.sshKnown, u.sshUses = true, true
 		u.go2(pageStatus)
 		shot("status")
 
 		// The keys of the HEM.
 		u.ks, u.ksAddr = newKeySession(url, nil, true), url
-		u.hemKeys = []hemKey{laptop, pq, {KID: "0b0c0d0e0f101112131415161718191a", Label: "git signing", PubKey: bytes.Repeat([]byte{0x21}, 32)}}
-		u.ticked = map[string]bool{laptop.KID: true, pq.KID: true}
+		u.hemKeys = []hemKey{laptop, pq, strong, {KID: "0b0c0d0e0f101112131415161718191a", Label: "git signing", PubKey: bytes.Repeat([]byte{0x21}, 32)}}
+		u.ticked = map[string]bool{laptop.KID: true, pq.KID: true, strong.KID: true}
 		u.page, u.message = pageKeys, ""
 		u.renderWindow()
 		shot("keys")
 
 		// A new post-quantum key.
 		u.phones, u.phonesAddr = pairYes, url
-		u.keyName.SetText("prod servers")
-		u.keyType.SetSelected(pqcName)
-		u.keyAddr.SetText("deploy@prod.example.com")
+		u.keyName.SetText("root servers")
+		u.keyType.SetSelected(pqc87.name)
+		u.keyAddr.SetText("root@core.example.com")
 		u.page = pageNewKey
 		u.renderWindow()
 		shot("new-key")

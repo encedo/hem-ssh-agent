@@ -1,7 +1,7 @@
 # hem-ssh-agent
 
 **Your SSH keys never touch your disk. Not once.**
-**Post-quantum SSH today, with the OpenSSH you already run.**
+**Post-quantum SSH today: both hybrid key types of OpenSSH 10.7.**
 
 An SSH agent whose private keys are born inside an [Encedo HEM](https://encedo.com)
 hardware module and never leave it. Not to the disk, not to RAM, not to a
@@ -10,18 +10,19 @@ Each signature is made inside the device, after your phone or your HEM password
 says yes.
 
 <p align="center">
-  <img src="docs/screenshots/status.png" width="32%" alt="Ready: an Ed25519 key and a post-quantum key served">
-  <img src="docs/screenshots/new-key.png" width="32%" alt="A new ssh-mldsa44-ed25519 key, made inside the HEM">
+  <img src="docs/screenshots/status.png" width="32%" alt="Ready: an Ed25519 key and two post-quantum keys served">
+  <img src="docs/screenshots/new-key.png" width="32%" alt="A new ssh-mldsa87-p384 key, made inside the HEM">
   <img src="docs/screenshots/phone.png" width="32%" alt="ssh waits while the phone is asked">
 </p>
 
 - **Hardware-held keys.** Keys are generated in the HEM and are
   non-exportable. Malware on your laptop can't copy them, and a stolen disk
   holds no keys.
-- **Post-quantum, hybrid.** `ssh-mldsa44-ed25519` keys pair ML-DSA-44
-  (FIPS 204) with Ed25519, both inside the HEM. OpenSSH accepts the login only
-  when both signatures verify, so an attacker has to break both. Works with
-  OpenSSH 10.6 and later.
+- **Post-quantum, hybrid, both OpenSSH types.** `ssh-mldsa44-ed25519`
+  (OpenSSH 10.6 and later) pairs ML-DSA-44 with Ed25519; `ssh-mldsa87-p384`
+  (OpenSSH 10.7 and later) pairs ML-DSA-87 with ECDSA P-384. ML-DSA is
+  FIPS 204, and both halves live inside the HEM. OpenSSH accepts the login only
+  when both signatures verify, so an attacker has to break both.
 - **Approve on your phone.** Encedo Authenticator shows what is being signed,
   for example *SSH Agent · ssh login as chris · laptop · Macmini*, and asks for
   your fingerprint. Or unlock with the HEM password for a while.
@@ -31,8 +32,8 @@ says yes.
 - **No key material in config files.** The agent's files hold the HEM address,
   key ids and public keys only.
 
-Status: early (0.1). Ed25519 and post-quantum keys work end to end against
-OpenSSH 10.6 and 10.7. Linux packaging is being tested. Design:
+Status: early (0.3). Ed25519 and both post-quantum key types work end to end
+against OpenSSH 10.7, `ssh-mldsa44-ed25519` against 10.6 too. Linux packaging is being tested. Design:
 [docs/DESIGN.md](docs/DESIGN.md); post-quantum analysis:
 [docs/PQC-ANALYSIS.md](docs/PQC-ANALYSIS.md).
 
@@ -66,7 +67,8 @@ Open the window and give it the HEM's address. Then open **Keys...**:
 
 - **New SSH key...** makes a key inside the HEM. The type is `ssh-ed25519`,
   or post-quantum `ssh-mldsa44-ed25519` or `ssh-mldsa87-p384`. The address field is optional
-  (`login@host:port`).
+  (`login@host:port`). **Approve** asks your phone when one is paired with the
+  HEM, otherwise the HEM password.
 - Tick the keys ssh and git may use, then **Use**.
 - Each key's menu copies the public key (for `authorized_keys`, GitHub or a
   server), the git `allowed_signers` line, the fingerprint or the ssh command,
@@ -76,6 +78,11 @@ Open the window and give it the HEM's address. Then open **Keys...**:
 The status page shows the line ssh needs if it is not yet pointed at the agent:
 `IdentityAgent ~/.hem-ssh-agent/hem-ssh-agent.sock` in `~/.ssh/config`
 (Linux, macOS). On Windows the agent answers on the OpenSSH pipe.
+
+**Unlock**, in the tray menu or the window, does the same ahead of time, so that
+the next `ssh` does not wait. When `ssh` itself has to wait for the phone, the
+tray says so. On macOS the menu bar shows a key, struck through while a sign
+would have to be approved first, and **Quit** stops the agent with the window.
 
 How the HEM approves is set in **Settings**:
 
@@ -91,15 +98,18 @@ window, which renews the token until **Lock**.
 
 ### Post-quantum keys
 
-A post-quantum key is two HEM keys: an ML-DSA-44 key and an Ed25519 key of its
-own. Both sign every login (OpenSSH's `ssh-mldsa-eddsa.c`). Client and server
-need OpenSSH 10.6 or later: `ssh-mldsa44-ed25519`. The experimental
-`@openssh.com` name of 10.4 and 10.5 is not supported. macOS ships 10.6 from
-27.3.1 on, so its own `ssh` is enough there.
+OpenSSH 10.7 has two hybrid key types and the agent supports both:
 
-`ssh-mldsa87-p384` (OpenSSH 10.7 and later, client and server) is the stronger
-pair: an ML-DSA-87 key and an ECDSA P-384 key. On macOS it needs a newer `ssh`
-than the system one, for example `brew install openssh`.
+| Type | The two HEM keys | OpenSSH, client and server |
+|---|---|---|
+| `ssh-mldsa44-ed25519` | ML-DSA-44 and Ed25519 | 10.6 or later |
+| `ssh-mldsa87-p384` (the stronger) | ML-DSA-87 and ECDSA P-384 | 10.7 or later |
+
+The two keys are made for each other and both sign every login. The
+experimental `@openssh.com` name of 10.4 and 10.5 is not supported.
+
+macOS ships OpenSSH 10.6 from 27.3.1 on, enough for `ssh-mldsa44-ed25519`. For
+`ssh-mldsa87-p384` it needs a newer `ssh`, for example `brew install openssh`.
 
 Older OpenSSH (Ubuntu 26.04 ships 10.2) skips post-quantum keys and uses the
 Ed25519 ones.
@@ -145,7 +155,7 @@ pageant = false        # Windows: also answer as Pageant (only while none runs)
 kid    = "<kid>"
 pubkey = "ssh-ed25519 AAAA... label"
 
-[[key]]                # post-quantum: the ML-DSA-44 key and its Ed25519 half
+[[key]]                # post-quantum: the ML-DSA key and its other half
 kid    = "<kid>"
 kid2   = "<kid2>"
 pubkey = "ssh-mldsa44-ed25519 AAAA... label"

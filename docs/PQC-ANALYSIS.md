@@ -1,6 +1,6 @@
 # Post-quantum SSH signatures: OpenSSH, the HEM and hem-ssh-agent
 
-First written 2026-12-15, updated 2026-12-28. Sources: the OpenSSH code
+First written 2026-12-15, updated 2026-12-30. Sources: the OpenSSH code
 (openssh-portable master `ce62007`, 2026-12-15, version 10.6+), the HEM API
 reference and firmware, and the agent's code.
 
@@ -26,7 +26,8 @@ end to end against OpenSSH 10.5 and 10.6 (see "Implementation" below).
 `ssh-mldsa87-p384` is implemented too (2026-12-28), from `ssh-mldsa-ecdsa.c` of
 10.7; its signatures verify with ssh-key's own verifier. A login to an
 OpenSSH 10.7 sshd works (2026-12-28), with a small Go client carrying the
-agent's signature and with the 10.7 `ssh` client itself (2026-12-30).
+agent's signature and with the 10.7 `ssh` client itself (2026-12-30). So both
+hybrid types of OpenSSH 10.7 are supported.
 
 ## What OpenSSH has (from the code)
 
@@ -116,16 +117,11 @@ takes about 0.4 s.
   (its own new Ed25519 key). The agent computes `M'`, the HEM signs it twice
   (ML-DSA-44 with `ctx` = the label, then Ed25519), the agent joins the two.
   One token carries both `keymgmt:use` scopes.
-- **Both names** (dropped 2026-12-30: OpenSSH 10.4 / 10.5 are no longer
-  supported, only the 10.6 name is served): the agent lists each such key twice, under the 10.6 name and
-  under the 10.4/10.5 one. OpenSSH skips key types it does not know
-  (`authfd.c`), so every client finds the one it knows; the signature carries
-  the name the client asked with.
+- **One name:** only `ssh-mldsa44-ed25519` is served. The `@openssh.com` name
+  of OpenSSH 10.4 and 10.5 was served beside it until 2026-12-30.
 - **Window:** creates the pair (the Ed25519 half first, then the ML-DSA-44 key
   naming it, then the half's link back), lists, edits and deletes it, and copies
-  its public key under either name. The lines used on the computer itself (git
-  `allowed_signers`, a `.pub` file, the fingerprint) take the name the local
-  OpenSSH knows (`ssh -V`).
+  its public key.
 - **Descriptions in the HEM:** `ETSSSH/<kid of the half>:<label>` on the
   ML-DSA-44 key, `ETSSSHsub:<kid of the ML-DSA-44 key>` on the half (README,
   "The HEM's SSH keys").
@@ -160,5 +156,4 @@ Tested:
 
 - Signing time of ML-DSA-44 and ML-DSA-87 on the PPA and the EPA.
 - Hosting services: GitHub, GitLab.
-- `ssh-mldsa87-p384`: a login with the `ssh` client of OpenSSH 10.7 or later.
 - Moving off `ssh-agent-lib` main once it has a release.

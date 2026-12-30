@@ -1,6 +1,6 @@
 [package]
 name = "hem-ssh-agent"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.88"
 description = "SSH agent whose keys live in an Encedo HEM"
