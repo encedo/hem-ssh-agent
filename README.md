@@ -94,10 +94,12 @@ window, which renews the token until **Lock**.
 A post-quantum key is two HEM keys: an ML-DSA-44 key and an Ed25519 key of its
 own. Both sign every login (OpenSSH's `ssh-mldsa-eddsa.c`). Client and server
 need OpenSSH 10.6 or later: `ssh-mldsa44-ed25519`. The experimental
-`@openssh.com` name of 10.4 and 10.5 is not supported.
+`@openssh.com` name of 10.4 and 10.5 is not supported. macOS ships 10.6 from
+27.3.1 on, so its own `ssh` is enough there.
 
 `ssh-mldsa87-p384` (OpenSSH 10.7 and later, client and server) is the stronger
-pair: an ML-DSA-87 key and an ECDSA P-384 key.
+pair: an ML-DSA-87 key and an ECDSA P-384 key. On macOS it needs a newer `ssh`
+than the system one, for example `brew install openssh`.
 
 Older OpenSSH (Ubuntu 26.04 ships 10.2) skips post-quantum keys and uses the
 Ed25519 ones.

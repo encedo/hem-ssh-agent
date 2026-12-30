@@ -144,9 +144,9 @@ Tested:
 
 ## Limits and risks
 
-- **Compatibility:** client and server both need OpenSSH 10.4 or later, with
-  the same name: a 10.5 client and a 10.6 server do not agree on it. Ubuntu
-  26.04 ships 10.2; Debian testing and Fedora 45 have 10.6. Hosting services
+- **Compatibility:** client and server both need OpenSSH 10.6 or later
+  (10.7 for `ssh-mldsa87-p384`). Ubuntu 26.04 ships 10.2; Debian testing,
+  Fedora 45 and macOS 27.3.1 have 10.6. Hosting services
   (GitHub, GitLab) were not checked. Until then an Ed25519 key stays beside the
   post-quantum one.
 - **Draft:** the format changed its name once and may change again.
