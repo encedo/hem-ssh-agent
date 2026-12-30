@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -44,25 +45,10 @@ const (
 	// prefRemember: the old check box (true = until Lock), read once when
 	// prefKeepFor is not set yet.
 	prefRemember = "remember"
-	// prefKeepFor: how long the password is remembered, seconds; 0 = not at
-	// all, keepUntilLock = until Lock.
+	// prefKeepFor: untilLock when an unlock lasts until Lock, else 0 (older
+	// windows also kept seconds here).
 	prefKeepFor = "keep_for"
 )
-
-// keepUntilLock: remember the password until Lock (no time limit).
-const keepUntilLock = -1 * time.Second
-
-// keepChoices: the remember options of the window, in the order shown.
-var keepChoices = []struct {
-	label string
-	d     time.Duration
-}{
-	{"Not at all", 0},
-	{"For 15 minutes", 15 * time.Minute},
-	{"For 1 hour", time.Hour},
-	{"For 4 hours", 4 * time.Hour},
-	{"Until Lock", keepUntilLock},
-}
 
 //go:embed icon.svg
 var iconSVG []byte
@@ -94,13 +80,12 @@ type ui struct {
 	seen    bool   // a snapshot has arrived on this connection
 	down    string // why the agent cannot be reached, "" when it can
 	started bool   // this window has tried to start the agent
+	// startedAt: when, last; the agent needs a moment before it answers.
+	startedAt time.Time
 
-	// Remember the password: the client holding the session secret, and the
-	// renewal timer. keep is nil unless the person chose it. keepUntil: when
-	// the remembering ends by itself (zero: at Lock); keepTimer ends it then.
+	// Unlocked until Lock: the client holding the session secret, and the
+	// renewal timer. keep is nil unless the person chose it.
 	keep      *hem.Client
-	keepUntil time.Time
-	keepTimer *time.Timer
 	renewAt   int64
 	timer     *time.Timer
 	failing   bool
@@ -183,6 +168,7 @@ func main() {
 	if noGL {
 		u.notify("No window", noWindowHelp)
 	}
+	bubbleClick = func() { u.open(pageStatus) }
 	go u.follow()
 	a.Run()
 }
@@ -230,35 +216,14 @@ func agentArgs(config, control string) []string {
 	return args
 }
 
-// savedKeepFor: the remember choice from the preferences; the old check box
-// (until Lock) when there is none yet.
-func (u *ui) savedKeepFor() time.Duration {
+// keepsUntilLock: Settings' Unlock for is Until Lock (the old check box was
+// just that).
+func (u *ui) keepsUntilLock() bool {
 	p := u.app.Preferences()
-	if s := p.IntWithFallback(prefKeepFor, -2); s != -2 {
-		return time.Duration(s) * time.Second
+	if v := p.IntWithFallback(prefKeepFor, -2); v != -2 {
+		return v == untilLock
 	}
-	if p.BoolWithFallback(prefRemember, false) {
-		return keepUntilLock
-	}
-	return 0
-}
-
-func keepFor(label string) time.Duration {
-	for _, c := range keepChoices {
-		if c.label == label {
-			return c.d
-		}
-	}
-	return 0
-}
-
-func keepLabel(d time.Duration) string {
-	for _, c := range keepChoices {
-		if c.d == d {
-			return c.label
-		}
-	}
-	return keepChoices[0].label
+	return p.BoolWithFallback(prefRemember, false)
 }
 
 // do runs f on the UI goroutine; directly when there is no UI (the live test).
@@ -294,7 +259,12 @@ func (u *ui) follow() {
 			u.mu.Unlock()
 			if first {
 				u.startAgent()
-				time.Sleep(time.Second)
+			}
+			u.mu.Lock()
+			starting := time.Since(u.startedAt) < 5*time.Second
+			u.mu.Unlock()
+			if starting { // not down: not said, asked again soon
+				time.Sleep(200 * time.Millisecond)
 				continue
 			}
 		}
@@ -312,6 +282,9 @@ func isDialError(err error) bool {
 // startAgent starts the agent detached; it outlives this window. An agent
 // that stops at once (a bad configuration) says why in its log.
 func (u *ui) startAgent() {
+	u.mu.Lock()
+	u.startedAt = time.Now()
+	u.mu.Unlock()
 	cmd, err := agentCommand(u.agentArgs)
 	if err == nil {
 		err = cmd.Start()
@@ -369,11 +342,15 @@ func (u *ui) apply(s Status) {
 	if had {
 		switch {
 		case s.Pending != nil && (prev.Pending == nil || prev.Pending.Since != s.Pending.Since):
+			body := "ssh waits for it: " + s.Pending.Note
 			if s.Auth == "remote+password" {
-				u.notify("Approve on your phone", s.Pending.Note+"\nNo phone at hand: Use password in the tray menu.")
-			} else {
-				u.notify("Approve on your phone", s.Pending.Note)
+				if runtime.GOOS == "darwin" {
+					body += "\nNo phone at hand? Click here." // the bubble opens the window
+				} else {
+					body += "\nNo phone at hand: Use password in the tray menu."
+				}
 			}
+			u.notifyFor("Approve on your phone", body, 0) // until the answer
 		case s.Last != nil && (prev.Last == nil || *prev.Last != *s.Last):
 			if last, waited := *s.Last, prev.Pending; last.Result == "no_route" {
 				go func() {
@@ -392,6 +369,9 @@ func (u *ui) apply(s Status) {
 		case prev.State != "locked" && s.State == "locked" && s.Auth == "password" && !remembering:
 			u.notify("Locked", "The token has expired or the agent was locked. Unlock to sign again.")
 		}
+	}
+	if had && prev.Pending != nil && s.Pending == nil && (s.Last == nil || prev.Last != nil && *prev.Last == *s.Last) {
+		hideBubble() // ended with nothing to say
 	}
 	u.watchExpiry(s.ExpiresAt)
 	u.renderMenu()
@@ -444,7 +424,7 @@ func (u *ui) keepUp(prev Status, had bool, s Status) bool {
 	// stays "ready" (or "waiting": the phone is being asked) without one.
 	switch {
 	case s.ExpiresAt > 0 && s.State != "locked":
-		u.scheduleRenew(s.ExpiresAt - renewMargin(s.TTL))
+		u.scheduleRenew(s.ExpiresAt - renewMargin(renewedTTL))
 	case s.State == "locked" || s.Auth == "remote+password":
 		if had && prev.ExpiresAt > 0 && time.Now().Unix() < prev.ExpiresAt-5 {
 			u.forget()
@@ -475,9 +455,6 @@ func (u *ui) scheduleRenew(at int64) {
 	if u.keep == nil || u.renewAt == at {
 		return
 	}
-	if !u.keepUntil.IsZero() && !time.Unix(at, 0).Before(u.keepUntil) {
-		return // the remembered time ends first (keepTimer)
-	}
 	u.renewAt = at
 	if u.timer != nil {
 		u.timer.Stop()
@@ -492,6 +469,7 @@ func (u *ui) renew() {
 	u.mu.Lock()
 	c, s := u.keep, u.last
 	u.mu.Unlock()
+	s.TTL = renewedTTL
 	if c == nil {
 		return
 	}
@@ -530,14 +508,10 @@ func (u *ui) renew() {
 func (u *ui) forget() {
 	u.mu.Lock()
 	c := u.keep
-	u.keep, u.renewAt, u.failing, u.keepUntil = nil, 0, false, time.Time{}
+	u.keep, u.renewAt, u.failing = nil, 0, false
 	if u.timer != nil {
 		u.timer.Stop()
 		u.timer = nil
-	}
-	if u.keepTimer != nil {
-		u.keepTimer.Stop()
-		u.keepTimer = nil
 	}
 	u.mu.Unlock()
 	if c != nil {
@@ -545,15 +519,25 @@ func (u *ui) forget() {
 	}
 }
 
+// phoneAnswer: what was approved, and until when - the lifetime is the
+// phone's answer, not always the one asked for.
+func (u *ui) phoneAnswer(l Last) string {
+	s, _, _ := u.snapshot()
+	if s.ExpiresAt == 0 {
+		return l.Note
+	}
+	return l.Note + "\nSigning until " + time.Unix(s.ExpiresAt, 0).Format("15:04") + ", as chosen on the phone."
+}
+
 func (u *ui) notifyResult(l Last, waited *Pending) {
 	// Failures always; a success only when the phone was asked, so a git
 	// fetch with a live token does not raise a notification.
 	switch {
 	case l.Result == "unlocked":
-		u.notify("Unlocked by phone", l.Note)
+		u.notify("Unlocked by phone", u.phoneAnswer(l))
 	case l.Result == "signed":
 		if waited != nil && !waited.Password {
-			u.notify("Approved", l.Note)
+			u.notify("Approved", u.phoneAnswer(l))
 		}
 	case l.Result == "denied":
 		u.notify("Refused on the phone", l.Note)
@@ -570,8 +554,15 @@ func (u *ui) notifyResult(l Last, waited *Pending) {
 	}
 }
 
-func (u *ui) notify(title, body string) {
+func (u *ui) notify(title, body string) { u.notifyFor(title, body, 8) }
+
+// notifyFor: a bubble at the tray icon for secs seconds (0: until the next
+// one or hideBubble) on macOS, elsewhere the system's notification.
+func (u *ui) notifyFor(title, body string, secs float64) {
 	if u.app == nil {
+		return
+	}
+	if u.desk != nil && showBubble(title, body, secs) {
 		return
 	}
 	u.app.SendNotification(fyne.NewNotification(windowTitle+": "+title, body))
@@ -602,13 +593,13 @@ func (u *ui) stateLine() string {
 		return "Locked"
 	case s.ExpiresAt > 0 && u.remembering():
 		// Renewed by this window: only the end of the remembering counts.
-		return "Ready " + u.rememberedUntil() + " (password)"
+		return "Ready until Lock (password)"
 	case s.ExpiresAt > 0:
 		return "Ready until " + time.Unix(s.ExpiresAt, 0).Format("15:04") + u.tokenOrigin(s)
 	case s.Kept:
 		return "Ready - the password is kept until Lock"
 	case u.remembering():
-		return "Ready - the password is remembered " + u.rememberedUntil()
+		return "Ready until Lock"
 	case s.Auth == "remote" || s.Auth == "remote+password":
 		return "Ready - the phone approves"
 	default:
@@ -628,16 +619,6 @@ func (u *ui) tokenOrigin(s Status) string {
 	return ""
 }
 
-// rememberedUntil: "until Lock" or "until 15:04", the end of the remembering.
-func (u *ui) rememberedUntil() string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.keepUntil.IsZero() {
-		return "until Lock"
-	}
-	return "until " + u.keepUntil.Format("15:04")
-}
-
 // canLock: Lock does something now - a token, a wait for the phone or the
 // password, a session secret the agent keeps, or a password this window
 // remembers. In the phone modes the agent is "ready" without any of them.
@@ -645,51 +626,34 @@ func (u *ui) canLock(s Status, seen bool) bool {
 	return seen && (s.ExpiresAt > 0 || s.Pending != nil || s.Kept || u.remembering())
 }
 
-// login gets a token for every key the agent serves and hands it over. With
-// keep 0 the session secret is dropped at once and nothing here can mint
-// another; otherwise it is kept for keep (keepUntilLock: until Lock) and the
-// token renewed meanwhile. When that time is up the window forgets it and
-// stops renewing: the last token runs out, then the agent asks again (the
-// phone, or the password).
-func (u *ui) login(s Status, pass []byte, keep time.Duration) (time.Time, error) {
+// renewedTTL: the lifetime of each token while unlocked until Lock, seconds.
+const renewedTTL = 900
+
+// login gets a token of secs seconds for every key the agent serves and
+// hands it over; the session secret is dropped at once and nothing here can
+// mint another. With untilLock it is kept until Lock and the token renewed.
+func (u *ui) login(s Status, pass []byte, secs int) (time.Time, error) {
 	defer clear(pass)
 	if s.URL == "" || len(s.Keys) == 0 {
 		return time.Time{}, errors.New("the agent did not say which HEM or keys")
 	}
 	// No token cache: every renewal is a fresh token from the HEM.
 	c := hem.NewClient(s.URL, hem.Config{DisableTokenCache: true})
+	s.TTL = secs
+	if secs == untilLock {
+		s.TTL = renewedTTL
+	}
 	u.forget() // a new login replaces whatever was remembered
 	exp, err := u.handOverToken(c, s, pass)
-	if err != nil || keep == 0 {
+	if err != nil || secs != untilLock {
 		c.ClearKeys()
 		return exp, err
 	}
 	u.mu.Lock()
 	u.keep = c
-	if keep > 0 {
-		u.keepUntil = time.Now().Add(keep)
-		u.keepTimer = time.AfterFunc(keep, func() { u.keepEnded(c) })
-	}
 	u.mu.Unlock()
 	u.scheduleRenew(exp.Unix() - renewMargin(s.TTL))
 	return exp, nil
-}
-
-// keepEnded: the remembered time is up - forget the password (the token
-// handed over last runs out by itself).
-func (u *ui) keepEnded(c *hem.Client) {
-	u.mu.Lock()
-	still := u.keep == c
-	u.mu.Unlock()
-	if !still {
-		return
-	}
-	u.forget()
-	u.do(func() {
-		u.notify("Password forgotten", "The remembered time is over. When the current token runs out the agent asks again.")
-		u.renderMenu()
-		u.renderWindow()
-	})
 }
 
 var errForgotten = errors.New("the remembered password was forgotten meanwhile")
@@ -710,7 +674,7 @@ func (u *ui) handOverToken(c *hem.Client, s Status, pass []byte) (time.Time, err
 	}
 	ttl := s.TTL
 	if ttl <= 0 {
-		ttl = 300
+		ttl = defaultTTL
 	}
 	tok, err := c.AuthPasswordScopes(ctx, pass, scopes, ttl)
 	if err != nil {

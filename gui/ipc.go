@@ -29,6 +29,8 @@ type Request struct {
 	Token string `json:"token,omitempty"`
 	// Source: op token only - "password" (absent) or "phone".
 	Source string `json:"source,omitempty"`
+	// TTL: op unlock_phone only - the lifetime to ask the phone for, seconds.
+	TTL int `json:"ttl,omitempty"`
 }
 
 type Msg struct {

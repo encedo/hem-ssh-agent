@@ -113,7 +113,7 @@ func TestLifetimeLabels(t *testing.T) {
 			t.Errorf("%d -> %q -> %d", secs, lifetimeLabel(secs), got)
 		}
 	}
-	if !slices.Contains(lifetimeOptions(1234), "1234 seconds") {
+	if !slices.Contains(lifetimeOptions(1234, true), "1234 seconds") {
 		t.Error("the configured lifetime is not offered")
 	}
 	for _, a := range []string{"password", "remote", "remote+password"} {

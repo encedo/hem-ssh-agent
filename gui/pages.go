@@ -62,14 +62,13 @@ const (
 
 // winState: what the window shows and what is typed into it (UI goroutine).
 type winState struct {
-	page     page
-	pass     *widget.Entry
-	remember *widget.Select // Settings: the default how long to remember
-	keepNow  *widget.Select // Unlock, Keys: this time (starts at the default)
-	approval *widget.Select // Settings: how tokens are approved (auth)
-	lifetime *widget.Select // Settings: the token lifetime with the password (ttl)
-	look     *widget.Select // Appearance: System, Light, Dark
-	atLogin  *widget.Check  // Settings: start at login (macOS so far)
+	page      page
+	pass      *widget.Entry
+	unlockFor *widget.Select // Unlock: how long, this time (starts at Settings' choice)
+	approval  *widget.Select // Settings: how tokens are approved (auth)
+	lifetime  *widget.Select // Settings: how long an unlock lasts (ttl)
+	look      *widget.Select // Appearance: System, Light, Dark
+	atLogin   *widget.Check  // Settings: start at login (macOS so far)
 	// phones: whether a phone is paired with the HEM at phonesAddr, asked
 	// when Settings opens.
 	phones     pairing
@@ -92,6 +91,8 @@ type winState struct {
 	// page changes.
 	message string
 	busy    bool
+	// passOK: the password modal's main button while it is open (passmodal.go).
+	passOK func()
 
 	// The keys flow: the HEM session, its SSH keys and the ones ticked.
 	ks      *keySession
@@ -118,18 +119,11 @@ func (u *ui) build() {
 	u.win.SetIcon(fyne.NewStaticResource("icon.png", iconPNG))
 	u.pass = widget.NewPasswordEntry()
 	u.pass.OnSubmitted = func(string) { u.submit() }
-	labels := make([]string, len(keepChoices))
-	for i, c := range keepChoices {
-		labels[i] = c.label
-	}
-	u.remember = widget.NewSelect(labels, func(label string) {
-		u.app.Preferences().SetInt(prefKeepFor, int(keepFor(label)/time.Second))
-	})
-	u.remember.SetSelected(keepLabel(u.savedKeepFor()))
-	u.keepNow = widget.NewSelect(labels, nil)
+	u.unlockFor = widget.NewSelect(nil, nil)
 	u.approval = widget.NewSelect(approvalLabels, func(string) {
 		if u.page == pageSettings {
-			u.renderWindow() // the lifetime counts only with the password
+			u.offerLifetimes(u.lifetime, approvalName(u.approval.Selected), lifetimeSeconds(u.lifetime.Selected))
+			u.renderWindow() // who decides the lifetime
 		}
 	})
 	u.lifetime = widget.NewSelect(nil, nil)
@@ -194,15 +188,15 @@ func (u *ui) go2(p page) {
 		u.endKeys()
 	}
 	if p == pageUnlock && p != u.page {
-		u.keepNow.SetSelected(keepLabel(u.savedKeepFor()))
+		s, _, _ := u.snapshot()
+		u.offerLifetimes(u.unlockFor, s.Auth, u.savedLifetime(s))
 	}
 	if p == pageSettings && p != u.page {
 		// What the agent uses now; changed only by Save.
 		s, _, _ := u.snapshot()
 		u.addr.SetText(s.URL)
 		u.approval.SetSelected(approvalLabel(s.Auth))
-		u.lifetime.Options = lifetimeOptions(shownTTL(s))
-		u.lifetime.SetSelected(lifetimeLabel(shownTTL(s)))
+		u.offerLifetimes(u.lifetime, s.Auth, u.savedLifetime(s))
 		u.atLogin.SetChecked(autostartOn())
 		u.askPhones(s.URL)
 	}
@@ -259,6 +253,10 @@ func (u *ui) homePage() page {
 
 // submit: Enter in a field presses the page's main button.
 func (u *ui) submit() {
+	if u.passOK != nil {
+		u.passOK()
+		return
+	}
 	switch u.page {
 	case pageUnlock:
 		u.onUnlock()
@@ -266,6 +264,8 @@ func (u *ui) submit() {
 		u.onSignIn()
 	case pageNewKey:
 		u.onCreateKey()
+	case pageEditKey:
+		u.onSaveKey()
 	case pageSetup:
 		u.onSetupContinue()
 	}
@@ -607,11 +607,12 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 // --- Unlock ---
 
 func (u *ui) unlockPage(s Status) fyne.CanvasObject {
-	body := vbox(muted(host(s.URL)), form(field("Password", u.pass, ""), field("Remember", u.keepNow, "")))
 	var phone func()
+	hint := ""
 	if canUnlockPhone(s) && u.phonePaired(s.URL) {
-		phone = u.onUnlockPhone
+		phone, hint = u.onUnlockPhone, "The phone may choose another time."
 	}
+	body := vbox(muted(host(s.URL)), form(field("Password", u.pass, ""), field("Unlock for", u.unlockFor, hint)))
 	return frame(body, u.approveButtons(func() { u.go2(pageStatus) }, "Unlock", u.onUnlock, phone))
 }
 
@@ -664,12 +665,12 @@ func (u *ui) onUnlock() {
 		return
 	}
 	pass := []byte(u.pass.Text)
-	keep := keepFor(u.keepNow.Selected)
+	secs := lifetimeSeconds(u.unlockFor.Selected)
 	u.pass.SetText("")
 	u.busy, u.message = true, "Logging in to the HEM..."
 	u.renderWindow()
 	go func() {
-		exp, err := u.login(s, pass, keep)
+		exp, err := u.login(s, pass, secs)
 		fyne.Do(func() {
 			u.busy = false
 			if err != nil {
@@ -679,8 +680,8 @@ func (u *ui) onUnlock() {
 			}
 			u.go2(pageStatus)
 			u.win.Hide()
-			if keep != 0 {
-				u.notify("Unlocked", "Signing "+u.rememberedUntil()+"; the token is renewed by this window.")
+			if u.remembering() {
+				u.notify("Unlocked", "Signing until Lock.")
 			} else {
 				u.notify("Unlocked", "Signing until "+exp.Format("15:04"))
 			}
@@ -691,16 +692,20 @@ func (u *ui) onUnlock() {
 // onUnlockPhone: the agent asks the phone for a token now, so that the next
 // ssh does not wait for it (remote modes).
 func (u *ui) onUnlockPhone() {
+	req := Request{Op: "unlock_phone"}
+	if u.win != nil && u.page == pageUnlock {
+		req.TTL = tokenTTL(lifetimeSeconds(u.unlockFor.Selected))
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := ask(ctx, u.control, Request{Op: "unlock_phone"})
+		_, err := ask(ctx, u.control, req)
 		u.do(func() {
 			if err != nil {
 				u.notify("Phone not asked", humanError(err))
 				return
 			}
-			u.notify("Approve on your phone", "The agent is asking your phone.")
+			// The bubble comes with the state (apply).
 			if u.win != nil && u.page == pageUnlock {
 				u.go2(pageStatus)
 			}
@@ -773,8 +778,7 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	rows := [][2]fyne.CanvasObject{
 		field("HEM address", u.addr, "Another address means choosing its keys again."),
 		field("Approve with", u.approval, u.phoneHint(s.URL)),
-		field("Token lifetime", u.lifetime, lifetimeHint(approvalName(u.approval.Selected))),
-		field("Remember", u.remember, "The default when unlocking with the password."),
+		field("Unlock for", u.lifetime, lifetimeHint(approvalName(u.approval.Selected))),
 		field("Appearance", u.look, ""),
 	}
 	if autostartSupported {
@@ -794,7 +798,7 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	if u.busy {
 		save.Disable()
 	}
-	return frame(container.NewVScroll(body), u.buttons(nil, widget.NewButton("Close", func() { u.go2(pageStatus); u.win.Hide() }), save))
+	return frame(container.NewVScroll(body), u.buttons(nil, widget.NewButton("Cancel", func() { u.go2(pageStatus) }), save))
 }
 
 type disabler interface {
@@ -829,10 +833,11 @@ func (u *ui) onSaveSettings() {
 	}
 	s, seen, _ := u.snapshot()
 	addr := strings.TrimRight(strings.TrimSpace(u.addr.Text), "/")
-	auth, ttl := approvalName(u.approval.Selected), lifetimeSeconds(u.lifetime.Selected)
+	auth, secs := approvalName(u.approval.Selected), lifetimeSeconds(u.lifetime.Selected)
+	ttl := tokenTTL(secs)
 	choosable := seen && s.Chosen != ""
 	newAddr := choosable && !s.URLFixed && addr != s.URL
-	newAuth := choosable && ((!s.AuthFixed && auth != s.Auth) || (!s.TTLFixed && ttl != shownTTL(s)))
+	newAuth := choosable && ((!s.AuthFixed && auth != s.Auth) || (!s.TTLFixed && secs != u.savedLifetime(s)))
 	if newAddr && !isHTTPS(addr) {
 		u.say("The HEM address must start with https://")
 		return
@@ -870,6 +875,9 @@ func (u *ui) onSaveSettings() {
 					log.Printf("hem-ssh-agent-gui: saving the settings: %v", err)
 					u.say("Not saved: " + humanError(err))
 					return
+				}
+				if !s.TTLFixed {
+					u.app.Preferences().SetInt(prefKeepFor, min(secs, 0)) // untilLock, or 0
 				}
 				u.forget() // a remembered password belonged to the old way
 				if newAddr {
@@ -945,37 +953,60 @@ func approvalLabel(auth string) string {
 	return "Password"
 }
 
+// untilLock: unlocked until Lock - with the password the window renews the
+// token meanwhile (login), the phone is asked for the longest one.
+const untilLock = -1
+
+// maxTTL: the longest token the HEM issues, seconds (12 h).
+const maxTTL = 12 * 3600
+
 var lifetimeChoices = []struct {
 	label string
 	secs  int
 }{
-	{"1 minute", 60}, {"5 minutes", 300}, {"15 minutes", 900},
-	{"1 hour", 3600}, {"4 hours", 4 * 3600}, {"12 hours", 12 * 3600},
+	{"5 minutes", 300}, {"15 minutes", 900},
+	{"1 hour", 3600}, {"4 hours", 4 * 3600}, {"12 hours", maxTTL}, {"Until Lock", untilLock},
 }
 
-// phoneDefaultTTL: what the Encedo Authenticator offers when the agent asks
-// for no lifetime (15 min).
-const phoneDefaultTTL = 900
+// defaultTTL: src/config.rs DEFAULT_TTL, and what the Encedo Authenticator
+// offers when it is asked for no lifetime.
+const defaultTTL = 900
 
-// shownTTL: the lifetime Settings shows - the agent's, else the default of
-// the way tokens are approved (the agent reports none for a phone left at
-// its own default).
-func shownTTL(s Status) int {
+// tokenTTL: the lifetime to ask a token for.
+func tokenTTL(secs int) int {
+	if secs == untilLock {
+		return maxTTL
+	}
+	return secs
+}
+
+// savedLifetime: how long an unlock lasts by Settings - the agent's ttl, or
+// until Lock (a preference of this window's; the phone alone cannot).
+func (u *ui) savedLifetime(s Status) int {
 	switch {
+	case !s.TTLFixed && passwordAllowed(s) && u.keepsUntilLock():
+		return untilLock
 	case s.TTL > 0:
 		return s.TTL
-	case s.Auth == "remote":
-		return phoneDefaultTTL
 	}
-	return 300
+	return defaultTTL
+}
+
+// offerLifetimes: the choices for a way of approving, secs chosen.
+func (u *ui) offerLifetimes(sel *widget.Select, auth string, secs int) {
+	if auth == "remote" && secs == untilLock {
+		secs = maxTTL
+	}
+	sel.Options = lifetimeOptions(secs, auth != "remote")
+	sel.SetSelected(lifetimeLabel(secs))
 }
 
 func lifetimeHint(auth string) string {
 	switch auth {
 	case "remote":
-		return "Asked of the phone; it may choose another."
+		return "The phone is asked for this and may choose another time."
 	case "remote+password":
-		return "How long one login signs; the phone is asked for it too."
+		return "The phone may choose another time."
 	}
 	return "How long one password login signs."
 }
@@ -1046,9 +1077,6 @@ func testPhoneError(err error) string {
 }
 
 func lifetimeLabel(secs int) string {
-	if secs <= 0 {
-		secs = 300 // the agent's default
-	}
 	for _, c := range lifetimeChoices {
 		if c.secs == secs {
 			return c.label
@@ -1059,10 +1087,12 @@ func lifetimeLabel(secs int) string {
 
 // lifetimeOptions: the choices, plus the current one when the configuration
 // or an older window set another.
-func lifetimeOptions(current int) []string {
+func lifetimeOptions(current int, lock bool) []string {
 	var out []string
 	for _, c := range lifetimeChoices {
-		out = append(out, c.label)
+		if c.secs != untilLock || lock {
+			out = append(out, c.label)
+		}
 	}
 	if l := lifetimeLabel(current); !slices.Contains(out, l) {
 		out = append(out, l)
@@ -1080,7 +1110,7 @@ func lifetimeSeconds(label string) int {
 	if _, err := fmt.Sscanf(label, "%d seconds", &n); err == nil {
 		return n
 	}
-	return 300
+	return defaultTTL
 }
 
 func agentConfigHint() string { return "config.toml" }
@@ -1100,7 +1130,7 @@ func (u *ui) openKeys(addr string, setup bool) {
 	}
 	u.ks = newKeySession(addr, nil, s.Auth == "remote" || s.Auth == "remote+password")
 	u.ks.wait = u.windowPhoneWait
-	u.keepNow.SetSelected(keepLabel(u.savedKeepFor()))
+	u.ks.ttl = tokenTTL(u.savedLifetime(s))
 	u.page, u.message = pageKeys, ""
 	u.search()
 }
@@ -1133,6 +1163,7 @@ func (u *ui) search() {
 			case errors.Is(err, errNoSSHKeys):
 				u.hemKeys, u.message = []hemKey{}, "No SSH keys in the HEM yet."
 			case err != nil:
+				ks.refused(err)
 				u.message = "Keys not listed: " + keysError(err)
 			default:
 				u.hemKeys, u.message = keys, ""
@@ -1223,10 +1254,6 @@ func (u *ui) keysPage() fyne.CanvasObject {
 		add.Disable()
 	}
 	row := container.NewBorder(nil, nil, add, nil)
-	if s, _, _ := u.snapshot(); passwordAllowed(s) {
-		// How long the password typed here keeps the agent unlocked.
-		row = container.NewBorder(nil, nil, add, container.NewHBox(widget.NewLabel("Remember"), u.keepNow))
-	}
 	body := container.NewBorder(top, row, nil, nil, container.NewVScroll(list))
 	u.useBtn = primary("", u.onUseKeys)
 	u.countTicked()
@@ -1302,9 +1329,6 @@ func (u *ui) copyMenu(k hemKey, with func(func(hemKey))) *widget.Button {
 	}
 	b = widget.NewButtonWithIcon(text, theme.MenuDropDownIcon(), func() {
 		items := []*fyne.MenuItem{fyne.NewMenuItem("Copy public key", func() { with(u.copyPublic) })}
-		if k.pqc() && k.scheme().oldName != "" {
-			items = append(items, fyne.NewMenuItem("Copy public key for OpenSSH 10.4 / 10.5", func() { with(u.copyPublicOld) }))
-		}
 		items = append(items,
 			fyne.NewMenuItem("Copy as git signer", func() { with(u.copySigner) }),
 			fyne.NewMenuItem("Copy fingerprint", func() { with(u.copyFingerprint) }))
@@ -1451,21 +1475,10 @@ func (u *ui) copyPublic(k hemKey) {
 	u.say("Public key of \"" + oneLine(k.Label) + "\" copied.")
 }
 
-// copyPublicOld: a post-quantum key under the name of OpenSSH 10.4 / 10.5.
-func (u *ui) copyPublicOld(k hemKey) {
-	line, err := opensshLineAs(k, true)
-	if err != nil {
-		u.say("No public key: " + err.Error())
-		return
-	}
-	u.app.Clipboard().SetContent(line)
-	u.say("Public key of \"" + oneLine(k.Label) + "\" copied, for OpenSSH 10.4 / 10.5.")
-}
-
 // copySigner: a git allowed_signers line - the principal (git's user.email,
 // "*" when none is set) and the key, without its comment.
 func (u *ui) copySigner(k hemKey) {
-	pub, err := k.sshKey(localOldName()) // git here checks it
+	pub, err := k.sshKey()
 	if err != nil {
 		u.say("No public key: " + err.Error())
 		return
@@ -1490,10 +1503,9 @@ func (u *ui) copyFingerprint(k hemKey) {
 	u.say("Fingerprint copied: " + fp)
 }
 
-// fingerprint: as ssh-add -l and ssh-keygen -l show it here - the name
-// is in the hash, so a post-quantum key's is the one of this OpenSSH's name.
+// fingerprint: as ssh-add -l and ssh-keygen -l show it.
 func fingerprint(k hemKey) (string, error) {
-	pub, err := k.sshKey(localOldName())
+	pub, err := k.sshKey()
 	if err != nil {
 		return "", err
 	}
@@ -1501,11 +1513,10 @@ func fingerprint(k hemKey) (string, error) {
 }
 
 // savePub writes the key to ~/.ssh/<label>.pub (owner, 2026-12-16: no
-// dialog - the place is known, and Copy takes it anywhere else), under the
-// name this OpenSSH knows. An existing file is not overwritten: the same
+// dialog - the place is known, and Copy takes it anywhere else). An existing file is not overwritten: the same
 // key there is said, another key gets -2, -3, ...
 func (u *ui) savePub(k hemKey) {
-	line, err := opensshLineAs(k, localOldName()) // for ssh-keygen and git here
+	line, err := opensshLine(k)
 	if err != nil {
 		u.say("No public key: " + err.Error())
 		return
@@ -1594,7 +1605,7 @@ func (u *ui) onUseKeys() {
 		return
 	}
 	ks, addr := u.ks, u.ksAddr
-	keep := keepFor(u.keepNow.Selected)
+	secs := u.savedLifetime(s)
 	u.busy, u.message = true, "Reading the chosen keys..."
 	u.renderWindow()
 	go func() {
@@ -1616,6 +1627,7 @@ func (u *ui) onUseKeys() {
 		msg := ""
 		switch {
 		case err != nil:
+			ks.refused(err)
 			msg = "Keys not read: " + keysError(err)
 		default:
 			if err := writeChosen(s.Chosen, addr, picked); err != nil {
@@ -1626,7 +1638,7 @@ func (u *ui) onUseKeys() {
 			} else {
 				msg = fmt.Sprintf("%d key(s) chosen - the agent serves them now.", len(picked))
 				// The password typed in this flow unlocks the agent too, as
-				// Unlock does (its time to live, Remember) - not asked again.
+				// Unlock does (for the time in Settings) - not asked again.
 				// Without one, the login that read the keys holds the scopes
 				// the agent signs with: handed over, the first ssh needs no
 				// second approval.
@@ -1635,7 +1647,7 @@ func (u *ui) onUseKeys() {
 					for _, k := range picked {
 						st.Keys = append(st.Keys, KeyInfo{Kid: k.KID, Kid2: k.KID2, Comment: k.Label})
 					}
-					if _, err := u.login(st, slices.Clone(ks.pass), keep); err != nil {
+					if _, err := u.login(st, slices.Clone(ks.pass), secs); err != nil {
 						log.Printf("hem-ssh-agent-gui: unlocking after Use keys: %v", err)
 					} else {
 						msg += " Unlocked."
@@ -1679,61 +1691,33 @@ func keysError(err error) string {
 // --- New SSH key ---
 
 func (u *ui) newKeyPage(s Status) fyne.CanvasObject {
-	// The key - label, type (OpenSSH's names), address - then the password;
-	// Approve by phone beside Create key, with a paired phone only (owner,
-	// 2026-12-16).
-	items := [][2]fyne.CanvasObject{
+	// The key - label, type (OpenSSH's names), address; the password in a
+	// modal of its own (owner, 2026-12-30).
+	return frame(vbox(heading("New SSH key"), form(
 		field("Label", u.keyName, "Shown in the list and in ssh-add -l"),
 		field("Type", u.keyType, ""),
 		field("Address", u.keyAddr, "Optional, [login@]host[:port]. Readable without a login."),
-	}
-	cancel := func() {
-		u.page, u.message = pageKeys, ""
-		u.renderWindow()
-	}
-	var phone func()
-	if u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s) {
-		items = append(items, [2]fyne.CanvasObject{layout.NewSpacer(), gap(theme.Padding() * 3)}, field("Password", u.pass, ""))
-		if u.ks.phone && u.phonePaired(u.ksAddr) {
-			phone = func() { u.createKey(nil) }
-		}
-	}
-	return frame(vbox(heading("New SSH key"), form(items...)), u.approveButtons(cancel, "Create key", u.onCreateKey, phone))
+	)), u.keyButtons(s, widget.HighImportance, u.backToKeys, "Create key", u.newKeyFits, u.createKey))
 }
 
-func (u *ui) onCreateKey() {
-	s, _, _ := u.snapshot()
-	var pass []byte
-	if u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s) {
-		if u.pass.Text == "" && !u.ks.phone {
-			u.say(humanError(errNoPassword))
-			return
-		}
-		pass = []byte(u.pass.Text)
-	}
-	u.createKey(pass)
+func (u *ui) onCreateKey() { u.approveKey("Create key", u.newKeyFits, u.createKey) }
+
+// newKeyFits: the new key's label and address can be stored; said when not.
+func (u *ui) newKeyFits() bool {
+	return u.fits(strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text), schemeOf(u.keyType.Selected) != nil)
 }
 
 // createKey makes a key of the type chosen in the HEM, its description one
 // the search looks for, then reads its public key.
 func (u *ui) createKey(pass []byte) {
 	name, addr, scheme := strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text), schemeOf(u.keyType.Selected)
-	if name == "" {
-		u.say("Give the key a label.")
-		return
-	}
-	if err := checkNewKey(name, addr, scheme != nil); err != nil {
-		u.say(upperFirst(err.Error()) + ".")
-		return
-	}
-	if u.busy || u.ks == nil {
+	if u.busy || u.ks == nil || !u.newKeyFits() {
 		return
 	}
 	ks := u.ks
 	if len(pass) > 0 {
 		ks.pass = pass
 	}
-	u.pass.SetText("")
 	u.busy, u.message = true, "Making the key in the HEM..."
 	if len(ks.pass) == 0 && ks.phone {
 		u.message += " Approve on your phone."
@@ -1760,6 +1744,7 @@ func (u *ui) createKey(pass []byte) {
 			}
 			u.busy = false
 			if err != nil {
+				ks.refused(err)
 				u.say("Key not made: " + keysError(err))
 				return
 			}
@@ -1800,7 +1785,7 @@ func (u *ui) createdPage() fyne.CanvasObject {
 	}
 	where := muted("GitHub: Settings > SSH and GPG keys > New SSH key - paste it as an Authentication key and again as a Signing key.")
 	if k.pqc() {
-		where = muted("For servers with OpenSSH 10.6 or newer; for 10.4 / 10.5 copy it under their name (Copy menu). Hosting services may not take post-quantum keys yet.")
+		where = muted("For OpenSSH 10.6 or newer, on the server and on this computer. Hosting services may not take post-quantum keys yet.")
 		if k.scheme() == pqc87 {
 			where = muted("For OpenSSH 10.7 or newer, on the server and on this computer. Hosting services may not take post-quantum keys yet.")
 		}

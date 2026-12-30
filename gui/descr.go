@@ -21,12 +21,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -168,32 +166,30 @@ func sshCommand(addr string) string {
 // The post-quantum composite keys of OpenSSH: an ML-DSA public key and a
 // classic one in one blob, two HEM keys (src/composite.rs).
 //
-//   - ssh-mldsa44-ed25519 (ssh-mldsa-eddsa.c): OpenSSH 10.6 calls it pqcName,
-//     10.4 / 10.5 pqcNameOld - the same format.
-//   - ssh-mldsa87-p384 (ssh-mldsa-ecdsa.c): since OpenSSH 10.7, one name.
+//   - ssh-mldsa44-ed25519 (ssh-mldsa-eddsa.c): since OpenSSH 10.6.
+//   - ssh-mldsa87-p384 (ssh-mldsa-ecdsa.c): since OpenSSH 10.7.
 const (
-	pqcName    = "ssh-mldsa44-ed25519"
-	pqcNameOld = "ssh-mldsa44-ed25519@openssh.com"
-	mldsa44PK  = 1312
-	pqc87Name  = "ssh-mldsa87-p384"
-	mldsa87PK  = 2592
-	p384Point  = 97 // uncompressed; the HEM gives the 49-byte compressed one
+	pqcName   = "ssh-mldsa44-ed25519"
+	mldsa44PK = 1312
+	pqc87Name = "ssh-mldsa87-p384"
+	mldsa87PK = 2592
+	p384Point = 97 // uncompressed; the HEM gives the 49-byte compressed one
 )
 
 // pqcScheme: one kind of composite key, and the HEM keys it is made of.
 type pqcScheme struct {
-	name, oldName string // OpenSSH's; oldName "" when there is one name only
-	dsaType       string // the HEM's type of the ML-DSA key
-	dsaName       string
-	dsaPK         int
-	halfType      string // and of the other half
-	halfMode      string // keymgmt/create mode (NIST curves need one)
-	halfName      string
-	halfPK        int // as SSH carries it
+	name     string // OpenSSH's
+	dsaType  string // the HEM's type of the ML-DSA key
+	dsaName  string
+	dsaPK    int
+	halfType string // and of the other half
+	halfMode string // keymgmt/create mode (NIST curves need one)
+	halfName string
+	halfPK   int // as SSH carries it
 }
 
 var (
-	pqc44 = &pqcScheme{name: pqcName, oldName: pqcNameOld, dsaType: "MLDSA44", dsaName: "ML-DSA-44", dsaPK: mldsa44PK,
+	pqc44 = &pqcScheme{name: pqcName, dsaType: "MLDSA44", dsaName: "ML-DSA-44", dsaPK: mldsa44PK,
 		halfType: "ED25519", halfName: "Ed25519", halfPK: ed25519.PublicKeySize}
 	pqc87 = &pqcScheme{name: pqc87Name, dsaType: "MLDSA87", dsaName: "ML-DSA-87", dsaPK: mldsa87PK,
 		halfType: "SECP384R1", halfMode: "ExDSA", halfName: "P-384", halfPK: p384Point}
@@ -205,7 +201,7 @@ var (
 // schemeOf: the composite kind of an OpenSSH key type; nil for another type.
 func schemeOf(name string) *pqcScheme {
 	for _, s := range pqcSchemes {
-		if name == s.name || (s.oldName != "" && name == s.oldName) {
+		if name == s.name {
 			return s
 		}
 	}
@@ -268,8 +264,8 @@ func (c compositeKey) Verify([]byte, *ssh.Signature) error {
 	return errors.New("composite signatures are not verified here")
 }
 
-// parseComposite: a composite key from its public key line, under any of
-// its names; nil for another key type.
+// parseComposite: a composite key from its public key line; nil for another key
+// type.
 func parseComposite(line string) (s *pqcScheme, mldsa, half []byte) {
 	f := strings.Fields(line)
 	if len(f) < 2 || schemeOf(f[0]) == nil {
@@ -300,30 +296,4 @@ func upperFirst(s string) string {
 		return s
 	}
 	return string(s[0]-'a'+'A') + s[1:]
-}
-
-// localOldName: the OpenSSH on this computer (ssh -V) is older than 10.6, so
-// it knows an ML-DSA-44 key under pqcNameOld only. The lines used here -
-// git's allowed_signers, a .pub file, the fingerprint - take that name; the
-// public key copied for servers offers both. No ssh, or no version read: the
-// 10.6 name.
-var localOldName = sync.OnceValue(func() bool {
-	out, err := exec.Command("ssh", "-V").CombinedOutput()
-	if err != nil {
-		return false
-	}
-	major, minor, ok := opensshVersion(string(out))
-	return ok && (major < 10 || major == 10 && minor < 6)
-})
-
-// opensshVersion: from ssh -V, "OpenSSH_10.5p1, LibreSSL 3.3.6" (Windows:
-// "OpenSSH_for_Windows_9.5p1, ...").
-func opensshVersion(v string) (major, minor int, ok bool) {
-	m := regexp.MustCompile(`OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)`).FindStringSubmatch(v)
-	if m == nil {
-		return 0, 0, false
-	}
-	major, _ = strconv.Atoi(m[1])
-	minor, _ = strconv.Atoi(m[2])
-	return major, minor, true
 }

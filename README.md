@@ -21,7 +21,7 @@ says yes.
 - **Post-quantum, hybrid.** `ssh-mldsa44-ed25519` keys pair ML-DSA-44
   (FIPS 204) with Ed25519, both inside the HEM. OpenSSH accepts the login only
   when both signatures verify, so an attacker has to break both. Works with
-  OpenSSH 10.4 and later, and serves both the 10.4/10.5 name and the 10.6 one.
+  OpenSSH 10.6 and later.
 - **Approve on your phone.** Encedo Authenticator shows what is being signed,
   for example *SSH Agent · ssh login as chris · laptop · Macmini*, and asks for
   your fingerprint. Or unlock with the HEM password for a while.
@@ -32,7 +32,7 @@ says yes.
   key ids and public keys only.
 
 Status: early (0.1). Ed25519 and post-quantum keys work end to end against
-OpenSSH 10.5 and 10.6. Linux packaging is being tested. Design:
+OpenSSH 10.6 and 10.7. Linux packaging is being tested. Design:
 [docs/DESIGN.md](docs/DESIGN.md); post-quantum analysis:
 [docs/PQC-ANALYSIS.md](docs/PQC-ANALYSIS.md).
 
@@ -84,22 +84,17 @@ How the HEM approves is set in **Settings**:
 - **Phone, or the password**: the phone first, the password when the phone is
   not at hand.
 
-A token signs for its lifetime. **Remember** keeps the password-derived session
-in the window, which renews the token until **Lock**.
+**Unlock for** says how long one unlock signs, from 5 minutes to 12 hours. The
+phone is asked for the same time and may choose another; its answer decides.
+**Until Lock** (with the password) keeps the password-derived session in the
+window, which renews the token until **Lock**.
 
 ### Post-quantum keys
 
 A post-quantum key is two HEM keys: an ML-DSA-44 key and an Ed25519 key of its
-own. Both sign every login (OpenSSH's `ssh-mldsa-eddsa.c`). Copy its public key
-under the name your server's OpenSSH knows:
-
-- OpenSSH 10.6 and later: `ssh-mldsa44-ed25519`;
-- OpenSSH 10.4 and 10.5: `ssh-mldsa44-ed25519@openssh.com`. On 10.4 and 10.5,
-  also add `PubkeyAcceptedAlgorithms +ssh-mldsa44-ed25519@openssh.com` on both
-  ends.
-
-The agent serves the key under both names, and each client picks the one it
-knows.
+own. Both sign every login (OpenSSH's `ssh-mldsa-eddsa.c`). Client and server
+need OpenSSH 10.6 or later: `ssh-mldsa44-ed25519`. The experimental
+`@openssh.com` name of 10.4 and 10.5 is not supported.
 
 `ssh-mldsa87-p384` (OpenSSH 10.7 and later, client and server) is the stronger
 pair: an ML-DSA-87 key and an ECDSA P-384 key.
@@ -140,7 +135,7 @@ window's choice (`chosen.toml` beside it):
 url  = "https://my.ence.do"   # https:// only
 auth = "remote"        # "password" | "remote" | "remote+password"
 uv   = "bio"           # remote: "bio" | "pin" | "none"
-ttl  = 300             # token lifetime, seconds
+ttl  = 900             # token lifetime, seconds
 approve_timeout = 90   # remote: seconds to wait for the phone
 pageant = false        # Windows: also answer as Pageant (only while none runs)
 

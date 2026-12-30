@@ -95,12 +95,22 @@ pub struct Request {
     /// What the state reports as its source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// `op: unlock_phone` only: the lifetime to ask the phone for, seconds
+    /// (absent: the configured one). The phone's answer decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<u32>,
 }
 
 impl Request {
     /// Rejects a request the agent must not act on. Runs in the agent: the
     /// access list of the pipe / socket is the control, this is the check.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(t) = self.ttl {
+            use crate::config::{MAX_TTL, MIN_PHONE_TTL};
+            if self.op != Op::UnlockPhone || !(MIN_PHONE_TTL..=MAX_TTL).contains(&t) {
+                return Err(format!("ttl is for unlock_phone, {MIN_PHONE_TTL}..{MAX_TTL} seconds"));
+            }
+        }
         match self.op {
             Op::Token => {
                 if self.token.as_deref().unwrap_or("").is_empty() {
@@ -395,7 +405,7 @@ async fn handle(b: &[u8], who: &str, agent: &HemAgent) -> (Reply, bool) {
                 (Reply::err(&e.code, e.to_string()), false)
             }
         },
-        Op::UnlockPhone => match agent.unlock_phone().await {
+        Op::UnlockPhone => match agent.unlock_phone(req.ttl).await {
             Ok(()) => (Reply::ok(), false),
             Err(e) => (Reply::err(&e.code, e.to_string()), false),
         },
@@ -494,7 +504,7 @@ mod tests {
     #[tokio::test]
     async fn framing_round_trip_and_limit() {
         let (mut a, mut b) = tokio::io::duplex(1 << 20);
-        write_msg(&mut a, &Request { op: Op::Lock, build: None, token: None, source: None }).await.unwrap();
+        write_msg(&mut a, &Request { op: Op::Lock, build: None, token: None, source: None, ttl: None }).await.unwrap();
         let got = read_msg(&mut b).await.unwrap().unwrap();
         assert_eq!(got, br#"{"op":"lock"}"#);
         // A length over the limit is refused before the body is read.

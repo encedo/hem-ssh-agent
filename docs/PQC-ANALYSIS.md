@@ -26,7 +26,7 @@ end to end against OpenSSH 10.5 and 10.6 (see "Implementation" below).
 `ssh-mldsa87-p384` is implemented too (2026-12-28), from `ssh-mldsa-ecdsa.c` of
 10.7; its signatures verify with ssh-key's own verifier. A login to an
 OpenSSH 10.7 sshd works (2026-12-28), with a small Go client carrying the
-agent's signature; the 10.7 `ssh` client itself is not tried yet.
+agent's signature and with the 10.7 `ssh` client itself (2026-12-30).
 
 ## What OpenSSH has (from the code)
 
@@ -116,7 +116,8 @@ takes about 0.4 s.
   (its own new Ed25519 key). The agent computes `M'`, the HEM signs it twice
   (ML-DSA-44 with `ctx` = the label, then Ed25519), the agent joins the two.
   One token carries both `keymgmt:use` scopes.
-- **Both names:** the agent lists each such key twice, under the 10.6 name and
+- **Both names** (dropped 2026-12-30: OpenSSH 10.4 / 10.5 are no longer
+  supported, only the 10.6 name is served): the agent lists each such key twice, under the 10.6 name and
   under the 10.4/10.5 one. OpenSSH skips key types it does not know
   (`authfd.c`), so every client finds the one it knows; the signature carries
   the name the client asked with.

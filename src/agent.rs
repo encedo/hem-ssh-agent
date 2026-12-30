@@ -243,15 +243,10 @@ impl Served {
         self.hem.as_deref().ok_or_else(|| HemError::new("not_configured", "no HEM chosen yet (the window: Keys...)"))
     }
 
-    /// The key a request names, and whether it named a composite key by
-    /// its OpenSSH 10.4 / 10.5 name (`src/composite.rs`).
-    fn find(&self, credential: &PublicCredential) -> Option<(&AgentKey, bool)> {
+    /// The key a request names.
+    fn find(&self, credential: &PublicCredential) -> Option<&AgentKey> {
         let PublicCredential::Key(wanted) = credential else { return None };
-        if let Some(k) = self.keys.iter().find(|k| &k.public == wanted) {
-            return Some((k, false));
-        }
-        let wanted = crate::composite::normalise(wanted)?;
-        self.keys.iter().find(|k| k.public == wanted).map(|k| (k, true))
+        self.keys.iter().find(|k| &k.public == wanted)
     }
 
     /// Drops the session secret and the cached tokens of its `Hem`.
@@ -567,7 +562,10 @@ impl HemAgent {
     /// "Approve on phone"): asks the phone for a token now, as the first sign
     /// would, so that the signs to come do not wait. Returns at once; the
     /// wait and its end show in the state (`waiting`, then `last`).
-    pub async fn unlock_phone(&self) -> hem_sdk::Result<()> {
+    ///
+    /// `ttl`: the lifetime to ask the phone for this time (`None`: the
+    /// configured one); the phone's answer decides.
+    pub async fn unlock_phone(&self, ttl: Option<u32>) -> hem_sdk::Result<()> {
         if !matches!(self.served().auth, Auth::Remote { .. }) {
             return Err(HemError::new("invalid_arg", "unlock_phone: the phone is not used (auth)"));
         }
@@ -582,7 +580,7 @@ impl HemAgent {
         let what = unlock_note(self.computer.as_deref());
         log::info!("unlock: {what}");
         tokio::spawn(async move {
-            let result = match me.token(what.clone()).await {
+            let result = match me.token(what.clone(), ttl).await {
                 Ok(_) => "unlocked",
                 Err(e) => {
                     log::warn!("unlock: {} ({e})", e.code);
@@ -610,7 +608,7 @@ impl HemAgent {
     /// Every new token is preceded by a check-in, which also sets the HEM
     /// clock: required in remote mode (the broker is needed anyway), tried in
     /// password mode (a HEM behind an air gap still works without it).
-    async fn token(&self, note: String) -> hem_sdk::Result<String> {
+    async fn token(&self, note: String, asked: Option<u32>) -> hem_sdk::Result<String> {
         let _one = self.fetch.lock().await;
         let sv = self.served();
         let hem = sv.hem()?;
@@ -634,7 +632,7 @@ impl HemAgent {
             Auth::Remote { uv, timeout, ttl, .. } => {
                 let locks = st.locks;
                 drop(st); // the window's token, Use password and Lock get through meanwhile
-                let got = self.approve(&sv, note, *uv, *timeout, *ttl, locks).await;
+                let got = self.approve(&sv, note, *uv, *timeout, asked.or(*ttl), locks).await;
                 let mut st = self.state.lock().await;
                 st.pending = None; // published with the sign's result
                 st.password_wait = None;
@@ -773,19 +771,13 @@ impl Session for HemAgent {
             .served()
             .keys
             .iter()
-            .flat_map(|k| {
-                // An ML-DSA-44 key under both names: each OpenSSH skips the one it does not know.
-                let old = crate::composite::experimental(&k.public);
-                std::iter::once(k.public.clone())
-                    .chain(old)
-                    .map(|public| Identity { credential: PublicCredential::Key(public), comment: k.comment.clone() })
-            })
+            .map(|k| Identity { credential: PublicCredential::Key(k.public.clone()), comment: k.comment.clone() })
             .collect())
     }
 
     async fn sign(&mut self, req: SignRequest) -> Result<Signature, AgentError> {
         let sv = self.served();
-        let Some((key, experimental)) = sv.find(&req.credential) else {
+        let Some(key) = sv.find(&req.credential) else {
             log::info!("sign: key not served by this agent");
             return Err(AgentError::Failure);
         };
@@ -795,7 +787,7 @@ impl Session for HemAgent {
         let what = note(&req.data, &key.comment, self.computer.as_deref());
         let name = key.name();
         log::info!("sign: {name} - {what}");
-        let token = match self.token(what.clone()).await {
+        let token = match self.token(what.clone(), None).await {
             Ok(t) => t,
             Err(e) => {
                 self.record(&what, outcome(&e)).await;
@@ -810,7 +802,7 @@ impl Session for HemAgent {
             Some(kid2) if crate::composite::is_p384(&key.public) => {
                 sign_composite_p384(hem, &token, &key.kid, kid2, &req.data).await
             }
-            Some(kid2) => sign_composite(hem, &token, &key.kid, kid2, &req.data, experimental).await,
+            Some(kid2) => sign_composite(hem, &token, &key.kid, kid2, &req.data).await,
         };
         let sig = match sig {
             Ok(s) => s,
@@ -864,13 +856,12 @@ async fn sign_composite(
     kid: &str,
     kid2: &str,
     data: &[u8],
-    experimental: bool,
 ) -> hem_sdk::Result<Signature> {
     let m = crate::composite::m_prime(crate::composite::LABEL, data);
     let opts = MldsaOptions { ctx: Some(crate::composite::LABEL.to_vec()), ..Default::default() };
     let dsa = hem.mldsa_sign(token, kid, &m, opts).await?;
     let ed = hem.exdsa_sign(token, kid2, &m, SignOptions::default()).await?;
-    crate::composite::signature(&dsa, &ed, experimental).map_err(|e| HemError::new("bad_response", e))
+    crate::composite::signature(&dsa, &ed).map_err(|e| HemError::new("bad_response", e))
 }
 
 fn now() -> i64 {

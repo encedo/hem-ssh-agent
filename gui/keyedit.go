@@ -15,7 +15,6 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/layout"
-	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -29,19 +28,6 @@ func (u *ui) openEditKey(k hemKey) {
 func (u *ui) openDeleteKey(k hemKey) {
 	u.target = &k
 	u.go2(pageDeleteKey)
-}
-
-// approveItems: the password field of a page that needs the HEM's
-// approval, and the phone's way when a phone is paired (nil: none).
-func (u *ui) approveItems(s Status, items [][2]fyne.CanvasObject, byPhone func()) ([][2]fyne.CanvasObject, func()) {
-	if u.ks == nil || len(u.ks.pass) > 0 || !passwordAllowed(s) {
-		return items, nil
-	}
-	items = append(items, [2]fyne.CanvasObject{layout.NewSpacer(), gap(theme.Padding() * 3)}, field("Password", u.pass, ""))
-	if u.ks.phone && u.phonePaired(u.ksAddr) {
-		return items, byPhone
-	}
-	return items, nil
 }
 
 func (u *ui) backToKeys() {
@@ -63,53 +49,43 @@ func (u *ui) editKeyPage(s Status) fyne.CanvasObject {
 		field("Type", kind, ""),
 		field("Address", u.keyAddr, "Optional, [login@]host[:port]. Readable without a login."),
 	}
-	items, phone := u.approveItems(s, items, func() { u.saveKey(nil) })
-	return frame(vbox(heading("Edit SSH key"), form(items...)), u.approveButtons(u.backToKeys, "Save", u.onSaveKey, phone))
+	return frame(vbox(heading("Edit SSH key"), form(items...)),
+		u.keyButtons(s, widget.HighImportance, u.backToKeys, "Save", u.editFits, u.saveKey))
 }
 
-func (u *ui) onSaveKey() {
-	if u.passMissing() {
-		return
+func (u *ui) onSaveKey() { u.approveKey("Save", u.editFits, u.saveKey) }
+
+// editFits: there is something to save and it can be stored; said when not.
+func (u *ui) editFits() bool {
+	k := u.target
+	if k == nil {
+		return false
 	}
-	u.saveKey(u.typedPass())
+	label, addr := strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text)
+	if label == k.Label && addr == k.Addr {
+		u.backToKeys()
+		return false
+	}
+	return u.fits(label, addr, k.pqc())
 }
 
-// passMissing: the page asks for the password and none is typed - said.
-func (u *ui) passMissing() bool {
-	s, _, _ := u.snapshot()
-	if u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s) && u.pass.Text == "" {
-		u.say(humanError(errNoPassword))
-		return true
+// fits: the HEM can store a key's label and address; said when not.
+func (u *ui) fits(label, addr string, pqc bool) bool {
+	if label == "" {
+		u.say("Give the key a label.")
+		return false
 	}
-	return false
-}
-
-// typedPass: the password typed on a page that asks for one (nil: none
-// asked, the session's or the phone).
-func (u *ui) typedPass() []byte {
-	s, _, _ := u.snapshot()
-	if u.ks != nil && len(u.ks.pass) == 0 && passwordAllowed(s) && u.pass.Text != "" {
-		return []byte(u.pass.Text)
+	if err := checkNewKey(label, addr, pqc); err != nil {
+		u.say(upperFirst(err.Error()) + ".")
+		return false
 	}
-	return nil
+	return true
 }
 
 func (u *ui) saveKey(pass []byte) {
 	k := u.target
 	label, addr := strings.TrimSpace(u.keyName.Text), strings.TrimSpace(u.keyAddr.Text)
-	if k == nil || u.busy || u.ks == nil {
-		return
-	}
-	if label == "" {
-		u.say("Give the key a label.")
-		return
-	}
-	if err := checkNewKey(label, addr, k.pqc()); err != nil {
-		u.say(upperFirst(err.Error()) + ".")
-		return
-	}
-	if label == k.Label && addr == k.Addr {
-		u.backToKeys()
+	if k == nil || u.busy || u.ks == nil || !u.editFits() {
 		return
 	}
 	u.run(pass, "Saving the key...", func(ctx context.Context, ks *keySession) error {
@@ -146,16 +122,8 @@ func (u *ui) deleteKeyPage(s Status) fyne.CanvasObject {
 	}
 	label := strings.TrimSpace(oneLine(k.Label))
 	fp, _ := fingerprint(*k)
-	items, phone := u.approveItems(s, nil, func() { u.deleteKey(nil) })
 	body := vbox(heading("Delete \""+label+"\"?"), wrapped(widget.NewLabel(what)), muted(fp))
-	if len(items) > 0 {
-		body.Add(form(items...))
-	}
-	return frame(body, u.approveButtonsAs(widget.DangerImportance, u.backToKeys, "Delete", func() {
-		if !u.passMissing() {
-			u.deleteKey(u.typedPass())
-		}
-	}, phone))
+	return frame(body, u.keyButtons(s, widget.DangerImportance, u.backToKeys, "Delete", func() bool { return true }, u.deleteKey))
 }
 
 func (u *ui) deleteKey(pass []byte) {
@@ -186,7 +154,6 @@ func (u *ui) run(pass []byte, busy string, act func(context.Context, *keySession
 	if len(pass) > 0 {
 		ks.pass = pass
 	}
-	u.pass.SetText("")
 	u.busy, u.message = true, busy
 	u.renderWindow()
 	go func() {
@@ -199,6 +166,7 @@ func (u *ui) run(pass []byte, busy string, act func(context.Context, *keySession
 			}
 			u.busy = false
 			if err != nil {
+				ks.refused(err)
 				u.say("Not done: " + keysError(err))
 				return
 			}

@@ -13,13 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
-	"golang.org/x/crypto/ssh"
 )
 
 // keygen: ssh-keygen -l of a file - the fingerprint, or the error.
@@ -77,7 +78,7 @@ func TestLiveCopyActions(t *testing.T) {
 
 	for i, k := range keys {
 		kind := k.typeName()
-		if k.scheme() == pqc87 && localBefore107() {
+		if k.pqc() && !localKnows(k.scheme()) {
 			t.Logf("%s: skipped, this ssh-keygen does not know %s", k.Label, kind)
 			continue
 		}
@@ -87,12 +88,12 @@ func TestLiveCopyActions(t *testing.T) {
 			if !strings.HasPrefix(pub, kind+" ") || !strings.HasSuffix(pub, " "+oneLine(k.Label)) {
 				t.Errorf("public key line %.60q", pub)
 			}
-			if _, err := keygen(t, write("pub", pub+"\n")); err != nil && !(k.pqc() && localOldName()) {
+			if _, err := keygen(t, write("pub", pub+"\n")); err != nil {
 				t.Errorf("ssh-keygen refused the public key: %s", err.(*exec.ExitError).Stderr)
 			}
 			// The lines used here take this OpenSSH's name: ssh-keygen reads
 			// them, and the fingerprint is the one it shows.
-			local, _ := opensshLineAs(k, localOldName())
+			local, _ := opensshLine(k)
 			got, err := keygen(t, write("local.pub", local+"\n"))
 			if err != nil {
 				t.Fatalf("ssh-keygen refused the key under this OpenSSH's name: %s", err.(*exec.ExitError).Stderr)
@@ -101,28 +102,10 @@ func TestLiveCopyActions(t *testing.T) {
 				t.Errorf("fingerprint: copied %s, ssh-keygen %s", fp, got)
 			}
 			t.Logf("fingerprint agrees with ssh-keygen: %s", got)
-			// Copy for OpenSSH 10.4 / 10.5.
-			if k.pqc() && k.scheme().oldName != "" {
-				old := clip(u.copyPublicOld, k)
-				if !strings.HasPrefix(old, pqcNameOld+" ") {
-					t.Errorf("old-name line %.60q", old)
-				}
-				if got, err := keygen(t, write("old.pub", old+"\n")); err != nil {
-					t.Errorf("ssh-keygen refused the 10.4 / 10.5 line: %s", err.(*exec.ExitError).Stderr)
-				} else {
-					// The fingerprint is computed as ssh-keygen does: checked on
-					// the name this ssh-keygen knows.
-					pk, _ := k.sshKey(true)
-					if want := ssh.FingerprintSHA256(pk); got != want {
-						t.Errorf("10.4 / 10.5 fingerprint: ours %s, ssh-keygen %s", want, got)
-					}
-					t.Logf("10.4 / 10.5 line: ssh-keygen reads it, fingerprint agrees (%s)", got)
-				}
-			}
 			// Copy as git signer: "<principal> <key>" - ssh-keygen reads the key.
 			signer := clip(u.copySigner, k)
 			f := strings.Fields(signer)
-			if want, _ := k.sshKey(localOldName()); len(f) != 3 || f[1] != want.Type() {
+			if want, _ := k.sshKey(); len(f) != 3 || f[1] != want.Type() {
 				t.Errorf("signer line %.60q", signer)
 			} else if _, err := keygen(t, write("signer.pub", f[1]+" "+f[2]+"\n")); err != nil {
 				t.Errorf("ssh-keygen refused the signer key: %s", err.(*exec.ExitError).Stderr)
@@ -146,9 +129,25 @@ func TestLiveCopyActions(t *testing.T) {
 	}
 }
 
-// localBefore107: the OpenSSH here has no ssh-mldsa87-p384.
-func localBefore107() bool {
+// localKnows: the OpenSSH here has this post-quantum key type.
+func localKnows(s *pqcScheme) bool {
 	out, _ := exec.Command("ssh", "-V").CombinedOutput()
 	major, minor, ok := opensshVersion(string(out))
-	return !ok || major < 10 || major == 10 && minor < 7
+	since := 6
+	if s == pqc87 {
+		since = 7
+	}
+	return ok && (major > 10 || major == 10 && minor >= since)
+}
+
+// opensshVersion: from ssh -V, "OpenSSH_10.5p1, LibreSSL 3.3.6" (Windows:
+// "OpenSSH_for_Windows_9.5p1, ...").
+func opensshVersion(v string) (major, minor int, ok bool) {
+	m := regexp.MustCompile(`OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)`).FindStringSubmatch(v)
+	if m == nil {
+		return 0, 0, false
+	}
+	major, _ = strconv.Atoi(m[1])
+	minor, _ = strconv.Atoi(m[2])
+	return major, minor, true
 }

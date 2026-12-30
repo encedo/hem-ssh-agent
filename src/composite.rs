@@ -15,11 +15,8 @@
 //! component key material): the Ed25519 half is a key of its own, never an
 //! SSH key served alone.
 //!
-//! Names: OpenSSH 10.6 calls it `ssh-mldsa44-ed25519` (IANA codepoint,
-//! 2026-09-02); 10.4 / 10.5 called it `ssh-mldsa44-ed25519@openssh.com`,
-//! with the same format. The agent lists such a key under both: OpenSSH skips
-//! the key types it does not know (authfd.c), so either client finds the one
-//! it knows, and the signature carries the name it asked with.
+//! `ssh-mldsa44-ed25519` is the name since OpenSSH 10.6 (IANA codepoint,
+//! 2026-09-02). The `@openssh.com` name of 10.4 / 10.5 is not supported.
 //!
 //! ML-DSA-87 + P-384 (`ssh-mldsa87-p384`, one name, since OpenSSH 10.7) is
 //! `ssh-mldsa-ecdsa.c`, the same construction with its own label:
@@ -32,13 +29,11 @@
 use p384::elliptic_curve::sec1::ToSec1Point;
 use sha2::{Digest, Sha512};
 use ssh_key::encoding::Decoder;
-use ssh_key::public::{KeyData, MlDsa44Ed25519PublicKey, OpaquePublicKey};
-use ssh_key::{Algorithm, AlgorithmName, Signature};
+use ssh_key::public::{KeyData, MlDsa44Ed25519PublicKey};
+use ssh_key::{Algorithm, Signature};
 
 /// The name since OpenSSH 10.6.
 pub const ALG: &str = "ssh-mldsa44-ed25519";
-/// The name of OpenSSH 10.4 / 10.5.
-pub const ALG_EXPERIMENTAL: &str = "ssh-mldsa44-ed25519@openssh.com";
 /// `COMPOSITE_PREFIX` of ssh-mldsa-eddsa.c.
 pub const PREFIX: &[u8] = b"CompositeAlgorithmSignatures2025";
 /// `COMPOSITE_LABEL` of ssh-mldsa-eddsa.c: in `M'` and the ML-DSA context.
@@ -110,16 +105,12 @@ fn put_mpint(out: &mut Vec<u8>, n: &[u8]) {
     out.extend_from_slice(n);
 }
 
-fn experimental_algorithm() -> Algorithm {
-    Algorithm::Other(AlgorithmName::new(ALG_EXPERIMENTAL).expect("a name with an @"))
-}
-
-/// Whether a key is a composite one, of either kind and under any name.
+/// Whether a key is a composite one, of either kind.
 pub fn is_composite(key: &KeyData) -> bool {
-    matches!(key, KeyData::MlDsa44Ed25519(_)) || key.algorithm() == experimental_algorithm() || is_p384(key)
+    matches!(key, KeyData::MlDsa44Ed25519(_) | KeyData::MlDsa87P384(_))
 }
 
-/// The SSH public key of an ML-DSA-44 + Ed25519 pair, under the OpenSSH 10.6 name.
+/// The SSH public key of an ML-DSA-44 + Ed25519 pair.
 pub fn public_key(mldsa_pk: &[u8], ed25519_pk: &[u8]) -> Result<KeyData, String> {
     if mldsa_pk.len() != MLDSA44_PK || ed25519_pk.len() != ED25519_PK {
         return Err(format!(
@@ -130,26 +121,6 @@ pub fn public_key(mldsa_pk: &[u8], ed25519_pk: &[u8]) -> Result<KeyData, String>
     }
     let k = MlDsa44Ed25519PublicKey::new([mldsa_pk, ed25519_pk].concat()).map_err(|e| e.to_string())?;
     Ok(KeyData::MlDsa44Ed25519(k))
-}
-
-/// A composite key as the agent holds it: `KeyData::MlDsa44Ed25519` for an
-/// ML-DSA-44 + Ed25519 key line of either name, an ML-DSA-87 + P-384 key as
-/// it is; `None` for another key type.
-pub fn normalise(key: &KeyData) -> Option<KeyData> {
-    match key {
-        KeyData::MlDsa44Ed25519(_) | KeyData::MlDsa87P384(_) => Some(key.clone()),
-        KeyData::Other(o) if o.algorithm() == experimental_algorithm() => {
-            MlDsa44Ed25519PublicKey::new(o.as_ref()).ok().map(KeyData::MlDsa44Ed25519)
-        }
-        _ => None,
-    }
-}
-
-/// The key under the OpenSSH 10.4 / 10.5 name; `None` for one those releases
-/// do not have (ML-DSA-87 + P-384).
-pub fn experimental(key: &KeyData) -> Option<KeyData> {
-    let KeyData::MlDsa44Ed25519(k) = key else { return None };
-    Some(KeyData::Other(OpaquePublicKey::new(k.to_bytes(), experimental_algorithm())))
 }
 
 /// What both halves sign for the SSH data `data`; `label` is [`LABEL`] or
@@ -164,8 +135,8 @@ pub fn m_prime(label: &[u8], data: &[u8]) -> Vec<u8> {
 }
 
 /// The ML-DSA-44 + Ed25519 SSH signature from the two halves' signatures of
-/// `m_prime`, under the 10.6 name or (`experimental`) the 10.4 / 10.5 one.
-pub fn signature(mldsa_sig: &[u8], ed25519_sig: &[u8], experimental: bool) -> Result<Signature, String> {
+/// `m_prime`.
+pub fn signature(mldsa_sig: &[u8], ed25519_sig: &[u8]) -> Result<Signature, String> {
     if mldsa_sig.len() != MLDSA44_SIG || ed25519_sig.len() != ED25519_SIG {
         return Err(format!(
             "composite signature: ML-DSA-44 {} bytes (needs {MLDSA44_SIG}), Ed25519 {} (needs {ED25519_SIG})",
@@ -173,8 +144,7 @@ pub fn signature(mldsa_sig: &[u8], ed25519_sig: &[u8], experimental: bool) -> Re
             ed25519_sig.len()
         ));
     }
-    let alg = if experimental { experimental_algorithm() } else { Algorithm::MlDsa44Ed25519 };
-    Signature::new(alg, [mldsa_sig, ed25519_sig].concat()).map_err(|e| e.to_string())
+    Signature::new(Algorithm::MlDsa44Ed25519, [mldsa_sig, ed25519_sig].concat()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -191,28 +161,22 @@ mod tests {
     }
 
     #[test]
-    fn both_names_round_trip() {
+    fn key_line_round_trip() {
         let k = public_key(&[1u8; MLDSA44_PK], &[2u8; 32]).unwrap();
         let line = PublicKey::new(k.clone(), "c").to_openssh().unwrap();
         assert!(line.starts_with("ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAVA"));
         assert_eq!(PublicKey::from_openssh(&line).unwrap().key_data(), &k);
 
-        let old = experimental(&k).unwrap();
-        let old_line = PublicKey::new(old.clone(), "c").to_openssh().unwrap();
-        assert!(old_line.starts_with("ssh-mldsa44-ed25519@openssh.com AAAAH3NzaC1tbGRzYTQ0LWVkMjU1MTlAb3BlbnNzaC5jb20AAAVA"));
-        let parsed = PublicKey::from_openssh(&old_line).unwrap();
-        assert_eq!(normalise(parsed.key_data()), Some(k.clone()));
-        assert!(is_composite(&k) && is_composite(&old));
+        assert!(is_composite(&k));
         assert!(public_key(&[1u8; 10], &[2u8; 32]).is_err());
     }
 
     #[test]
     fn signature_is_the_two_halves() {
-        let s = signature(&[3u8; MLDSA44_SIG], &[4u8; 64], false).unwrap();
+        let s = signature(&[3u8; MLDSA44_SIG], &[4u8; 64]).unwrap();
         assert_eq!(s.algorithm(), Algorithm::MlDsa44Ed25519);
         assert_eq!(s.as_bytes().len(), MLDSA44_SIG + 64);
-        assert_eq!(signature(&[3u8; MLDSA44_SIG], &[4u8; 64], true).unwrap().algorithm(), experimental_algorithm());
-        assert!(signature(&[3u8; 10], &[4u8; 64], false).is_err());
+        assert!(signature(&[3u8; 10], &[4u8; 64]).is_err());
     }
 
     /// Our halves, joined, verify with ssh-key's own composite verifier (an
@@ -229,7 +193,7 @@ mod tests {
         let msig = dsa.sign_deterministic(&m, LABEL).unwrap();
         let ed = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
         let esig = ed.sign(&m);
-        let sig = signature(&msig.encode(), &esig.to_bytes(), false).unwrap();
+        let sig = signature(&msig.encode(), &esig.to_bytes()).unwrap();
 
         let key = public_key(&dsa.verifying_key().encode(), ed.verifying_key().as_bytes()).unwrap();
         key.verify(data, &sig).expect("ssh-key verifies the composite signature");
@@ -271,8 +235,8 @@ mod tests {
         let line = PublicKey::new(key.clone(), "c").to_openssh().unwrap();
         assert!(line.starts_with(&format!("{ALG_P384} AAAA")));
         let parsed = PublicKey::from_openssh(&line).unwrap();
-        assert_eq!(normalise(parsed.key_data()), Some(key.clone()));
-        assert!(is_composite(&key) && is_p384(&key) && experimental(&key).is_none());
+        assert_eq!(parsed.key_data(), &key);
+        assert!(is_composite(&key) && is_p384(&key));
         assert!(public_key_p384(&dsa_pk[1..], compressed.as_bytes()).is_err());
         assert!(public_key_p384(&dsa_pk, &[4u8; 97]).is_err(), "off the curve");
 
@@ -314,7 +278,7 @@ mod tests {
 
         let blob = include_bytes!("../tests/vectors/ssh-mldsa44-ed25519.sig.bin");
         let (msig, esig) = string(string(blob).1).0.split_at(MLDSA44_SIG);
-        let sig = signature(msig, esig, false).unwrap();
+        let sig = signature(msig, esig).unwrap();
         assert_eq!(ssh_key::encoding::Encode::encode_vec(&sig).unwrap(), blob);
 
         let m = m_prime(LABEL, VECTOR_MESSAGE);

@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
@@ -86,9 +87,8 @@ func (k hemKey) read() bool {
 	return len(k.PubKey) == ed25519.PublicKeySize
 }
 
-// sshKey: the SSH public key; an ML-DSA-44 pair under OpenSSH 10.6's name,
-// or with old under that of 10.4 / 10.5.
-func (k hemKey) sshKey(old bool) (ssh.PublicKey, error) {
+// sshKey: the SSH public key.
+func (k hemKey) sshKey() (ssh.PublicKey, error) {
 	if !k.read() {
 		return nil, errors.New("not read yet")
 	}
@@ -96,11 +96,7 @@ func (k hemKey) sshKey(old bool) (ssh.PublicKey, error) {
 		return ssh.NewPublicKey(ed25519.PublicKey(k.PubKey))
 	}
 	s := k.scheme()
-	name := s.name
-	if old && s.oldName != "" {
-		name = s.oldName
-	}
-	return compositeKey{name: name, key: s.blob(k.PubKey, k.PubKey2)}, nil
+	return compositeKey{name: s.name, key: s.blob(k.PubKey, k.PubKey2)}, nil
 }
 
 var (
@@ -114,6 +110,9 @@ type keySession struct {
 	c     *hem.Client
 	pass  []byte
 	phone bool // the phone may approve (a remote mode)
+	// ttl: the lifetime asked of the phone for the token the agent then signs
+	// with (complete), seconds; 0: the phone's own.
+	ttl int
 	// wait: shown while the phone is asked (phonewait.go), its cancel ends
 	// the ask; the returned func closes it. nil: nothing shown.
 	wait func(cancel func()) func()
@@ -121,6 +120,16 @@ type keySession struct {
 
 func newKeySession(url string, pass []byte, phone bool) *keySession {
 	return &keySession{c: hem.NewClient(url, hem.Config{DisableTokenCache: true}), pass: pass, phone: phone}
+}
+
+// refused: a password the HEM did not take is forgotten, so that it is asked
+// for again.
+func (k *keySession) refused(err error) {
+	var he *hem.HemError
+	if errors.As(err, &he) && he.Status == 401 {
+		clear(k.pass)
+		k.pass = nil
+	}
 }
 
 func (k *keySession) close() {
@@ -132,6 +141,11 @@ func (k *keySession) close() {
 // phone. Check-in first: it sets the HEM clock - required for the phone (the
 // broker is needed anyway), tried with the password (an air gap).
 func (k *keySession) token(ctx context.Context, scopes []string, what string) (string, error) {
+	return k.tokenFor(ctx, scopes, what, 0)
+}
+
+// tokenFor: token, with the lifetime the phone is asked for (0: its own).
+func (k *keySession) tokenFor(ctx context.Context, scopes []string, what string, ttl int) (string, error) {
 	err := k.c.Checkin(ctx)
 	switch {
 	case len(k.pass) > 0:
@@ -146,7 +160,7 @@ func (k *keySession) token(ctx context.Context, scopes []string, what string) (s
 	if k.wait != nil {
 		defer k.wait(cancel)()
 	}
-	tok, err := k.c.AuthRemoteScopes(ask, scopes, hem.RemoteOpts{PollTimeout: phoneTimeout, Note: phoneNote(what)})
+	tok, err := k.c.AuthRemoteScopes(ask, scopes, hem.RemoteOpts{PollTimeout: phoneTimeout, Note: phoneNote(what), TTL: time.Duration(ttl) * time.Second})
 	if err != nil && ask.Err() != nil && ctx.Err() == nil {
 		return "", errCancelled // the person's Cancel, not the caller's deadline
 	}
@@ -303,7 +317,7 @@ func (k *keySession) complete(ctx context.Context, keys []hemKey) (string, error
 	if len(scopes) == 0 {
 		return "", nil
 	}
-	tok, err := k.token(ctx, scopes, "use SSH keys")
+	tok, err := k.tokenFor(ctx, scopes, "use SSH keys", k.ttl)
 	if err != nil {
 		return "", err
 	}
@@ -492,13 +506,7 @@ func choiceLabel(k hemKey) string {
 // opensshLine: the key as an OpenSSH public key line with its label as the
 // comment - what `hem-ssh-agent pubkey` prints.
 func opensshLine(k hemKey) (string, error) {
-	return opensshLineAs(k, false)
-}
-
-// opensshLineAs: with old, an ML-DSA-44 pair under OpenSSH 10.4 / 10.5's
-// name.
-func opensshLineAs(k hemKey, old bool) (string, error) {
-	pub, err := k.sshKey(old)
+	pub, err := k.sshKey()
 	if err != nil {
 		return "", err
 	}

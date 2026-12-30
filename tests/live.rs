@@ -170,7 +170,7 @@ async fn phone_first_then_password() {
 const PQC_DESCR: &[u8] = b"hem-ssh-pqc-test";
 const PQC_ED_DESCR: &[u8] = b"hem-ssh-pqc-test-ed";
 
-/// A composite `ssh-mldsa44-ed25519@openssh.com` key from two HEM keys:
+/// A composite `ssh-mldsa44-ed25519` key from two HEM keys:
 /// listed, signed through the agent protocol, both halves checked as
 /// OpenSSH's crypto_sign_mldsa44_ed25519_verify does.
 #[tokio::test]
@@ -216,12 +216,9 @@ async fn composite_key_signs() {
     let agent_hem = Arc::new(Hem::new(&url, HemOptions::default()).unwrap());
     let mut agent = HemAgent::new(agent_hem, vec![key.clone()], Auth::Password { ttl: 60 });
     agent.unlock(password.clone()).await.unwrap();
-    // Listed under both names (OpenSSH 10.6, and 10.4 / 10.5).
     let ids = agent.request_identities().await.unwrap();
-    let old = composite::experimental(&key.public).unwrap();
-    assert_eq!(ids.len(), 2);
+    assert_eq!(ids.len(), 1);
     assert_eq!(ids[0].credential, PublicCredential::Key(key.public.clone()));
-    assert_eq!(ids[1].credential, PublicCredential::Key(old.clone()));
 
     let data = b"hem-ssh-agent composite test: data to sign".repeat(8);
     let sig = agent
@@ -239,14 +236,6 @@ async fn composite_key_signs() {
     assert!(vk.verify_with_context(&m, composite::LABEL, &ms), "the ML-DSA half verifies");
     let ek = ed25519_dalek::VerifyingKey::from_bytes(ed_pk.try_into().unwrap()).unwrap();
     ek.verify_strict(&m, &ed25519_dalek::Signature::from_bytes(esig.try_into().unwrap())).expect("the Ed25519 half verifies");
-
-    // Asked by its 10.4 / 10.5 name: the same signature under that name.
-    let old_sig = agent
-        .sign(SignRequest { credential: PublicCredential::Key(old), data: data.clone(), flags: 0 })
-        .await
-        .unwrap();
-    assert_eq!(old_sig.algorithm().as_str(), composite::ALG_EXPERIMENTAL);
-    assert_eq!(old_sig.as_bytes().len(), sig.as_bytes().len());
 }
 
 /// An `ssh-mldsa87-p384` key from two HEM keys, as `composite_key_signs`:

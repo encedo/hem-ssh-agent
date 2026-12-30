@@ -29,29 +29,31 @@ What it does:
     counts 2) and *Use*. The public keys are read with one token, written to
     `chosen.toml` beside `config.toml`, the agent reloads it and takes that
     token, so one approval chooses and unlocks. Each key's menu copies the
-    public key (a pair also under the OpenSSH 10.4 / 10.5 name), the git
-    signer line, the fingerprint and the ssh command of its address, saves
+    public key, the git signer line, the fingerprint and the ssh command of its address, saves
     `~/.ssh/<label>.pub`, and edits or deletes the key. *New SSH key...* makes
     one: label, type, optional address.
-  - **Unlock**, **Sign in**, **New SSH key**, **Edit**, **Delete**: the
-    password, then *Approve by password* and *Approve by phone* (the latter
-    only with a phone paired with the HEM).
+  - **Unlock**, **Sign in**: the password, then *Approve by password* and
+    *Approve by phone* (the latter only with a phone paired with the HEM).
+    Unlock also says for how long, this time.
+  - **New SSH key**, **Edit**, **Delete**: the same two buttons; the password
+    is asked for in a modal.
   - **Settings**: the HEM's address, how tokens are approved (password,
-    phone, phone or password), the token lifetime, Remember, appearance,
+    phone, phone or password), how long an unlock lasts, appearance,
     start at login (macOS), *Test phone*, *Show log*.
 - While the phone is asked - for the agent (a sign, *Approve on phone*) or for
   the window (the keys flow) - a modal counts down the time left, with Cancel
   (and *Use password* where the password is allowed); it closes when the phone
   answers. Every request carries a note the phone shows ("SSH Agent ·
   delete key · laptop · Macmini").
-- Notifies when the phone is asked to approve a token and how that ended:
-  approved, refused, no answer.
+- Says when the phone is asked to approve a token and how that ended:
+  approved (and until when), refused, no answer. On macOS in a bubble under
+  the tray icon (`bubble_darwin.m`: the system refuses notifications of an
+  app without a Developer ID signature), elsewhere as a notification.
 - Password login: the window logs in to the HEM itself (check-in first, then
   a token for every key the agent serves) and hands the agent only the token.
-  By default the session secret is dropped at once; Remember (15 minutes, 1
-  hour, 4 hours, or until Lock; the last choice is kept) keeps it in this
-  window and hands over a fresh token before each expires, until the time is
-  up, Lock, `ssh-add -x` or Quit.
+  The session secret is dropped at once; only *Until Lock* keeps it in this
+  window and hands over a fresh token before each expires, until Lock,
+  `ssh-add -x` or Quit.
 - `auth = "remote+password"`: the phone first; *Use password...* stops asking
   the phone and opens the Unlock page - the waiting `ssh` / `git` sign takes
   the token it hands over; closing the window ends that sign unsigned.

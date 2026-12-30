@@ -67,7 +67,7 @@ func TestLiveUnlockAndLock(t *testing.T) {
 	}
 
 	u := &ui{control: control}
-	exp, err := u.login(first, []byte(pass), 0)
+	exp, err := u.login(first, []byte(pass), 300)
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestLiveUnlockAndLock(t *testing.T) {
 
 	// Remember the password: a renewal is a new token from the session secret,
 	// with no password; Lock forgets it and nothing is renewed after that.
-	exp, err = u.login(first, []byte(pass), keepUntilLock)
+	exp, err = u.login(first, []byte(pass), untilLock)
 	if err != nil {
 		t.Fatalf("login (remember): %v", err)
 	}

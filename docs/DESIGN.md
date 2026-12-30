@@ -30,7 +30,7 @@ never leaves the HEM; the agent only forwards signing requests.
 6. **Key types: Ed25519 and post-quantum pairs.**
    `ssh-ed25519`: the HEM signs pure Ed25519 (`POST /api/crypto/exdsa/sign`,
    `alg: "Ed25519"`, RFC 8032), exactly what SSH needs.
-   `ssh-mldsa44-ed25519` (OpenSSH 10.4+, `@openssh.com` in 10.4 / 10.5): two
+   `ssh-mldsa44-ed25519` (OpenSSH 10.6+): two
    HEM keys, each signing the composite digest (`pqc/mldsa/sign` with a
    context, then `exdsa/sign`); `src/composite.rs`, [PQC-ANALYSIS.md](PQC-ANALYSIS.md).
    `ssh-mldsa87-p384` (OpenSSH 10.7+): the same with an ML-DSA-87 and a P-384
@@ -55,7 +55,7 @@ Agent protocol messages handled:
 
 | Request | Answer |
 |---|---|
-| `REQUEST_IDENTITIES` (11) | `IDENTITIES_ANSWER` (12): the configured HEM keys from their public keys in the configuration; a post-quantum key twice, under the 10.6 name and the 10.4 / 10.5 one |
+| `REQUEST_IDENTITIES` (11) | `IDENTITIES_ANSWER` (12): the configured HEM keys from their public keys in the configuration |
 | `SIGN_REQUEST` (13) | `SIGN_RESPONSE` (14): `string "ssh-ed25519"` + `string sig(64)`, or the composite signature under the name asked for |
 | anything else (add / remove / lock / extensions) | `FAILURE` (5) - keys are managed on the HEM, not through the agent |
 
@@ -99,7 +99,7 @@ Two ways to get one, both from hem-sdk-rust:
   handed over while the phone is asked (the window's *Unlock...* or
   `ssh-add -X`) ends the phone wait the same way. Password tokens live
   `ttl`, phone tokens the phone's lifetime; after a password token expires
-  the phone is asked again, unless *Remember the password until Lock* is on
+  the phone is asked again, unless it was unlocked *Until Lock*
   (the window keeps renewing) or `ssh-add -X` / `run --login` gave the agent
   the session secret (until Lock or a HEM restart). Keys are listed without
   a token, as in `remote`.
@@ -165,8 +165,13 @@ expires, new signs fail until the window - or `ssh-add -X` - gives another;
 the agent has nothing to renew it with. A window from a different build is
 refused a `token` (`build` names both).
 
-**Remember the password** (a check box in the window, off by default, the
-person's choice, kept as a preference): the window then keeps the per-boot
+**One lifetime** (owner, 2026-12-30): *Unlock for* in Settings (`ttl`), and on
+the Unlock page for this time. A password token lives that long; the phone is
+asked for it (`ttl=` in the request's ctx, `unlock_phone` with `ttl`) and its
+answer decides - the window shows the token's own expiry.
+
+**Until Lock** (one of its choices, with the password only; a preference of
+the window's, `ttl` is then 12 h): the window keeps the per-boot
 session secret made from the password - never the password, a HEM restart
 ends it - in its own memory and
 hands the agent a fresh token (check-in, no token cache) a fifth of the
@@ -265,8 +270,8 @@ marks those that are not and offers *Remove missing*.
 - Agent forwarding (`ssh -A`) lets a remote host ask for signatures while the
   session lasts - document it; optional confirm-per-sign.
 - The agent holds a session secret or a token in memory, never the password;
-  zeroized on drop. The window holds a session secret only while "Remember the
-  password" is on (above).
+  zeroized on drop. The window holds a session secret only while unlocked
+  *Until Lock* (above).
 - Pageant: any process on the desktop can send the window a message; only
   a mapping owned by this user is answered (PuTTY's check).
 - Every signature is in the HEM audit log.

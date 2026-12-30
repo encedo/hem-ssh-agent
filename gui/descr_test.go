@@ -118,22 +118,19 @@ func TestSSHCommand(t *testing.T) {
 	}
 }
 
-// A post-quantum pair: the OpenSSH line under both names (string name,
+// A post-quantum pair: the OpenSSH line (string name,
 // string mldsa_pk || ed25519_pk - ssh-mldsa-eddsa.c), read back by
 // parseComposite, and the classic key as before.
 func TestCompositeKey(t *testing.T) {
 	mldsa := bytes.Repeat([]byte{7}, mldsa44PK)
 	ed := ed25519.PublicKey(bytes.Repeat([]byte{9}, 32))
 	k := hemKey{KID: tKid, Label: "pq", PubKey: mldsa, KID2: tKid2, PubKey2: ed}
-	for _, old := range []bool{false, true} {
-		line, err := opensshLineAs(k, old)
+	{
+		line, err := opensshLine(k)
 		if err != nil {
 			t.Fatal(err)
 		}
 		name := pqcName
-		if old {
-			name = pqcNameOld
-		}
 		f := strings.Fields(line)
 		if len(f) != 3 || f[0] != name || f[2] != "pq" {
 			t.Fatalf("line %q", line)
@@ -189,9 +186,6 @@ func TestCompositeKeyP384(t *testing.T) {
 	line, err := opensshLine(k)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if old, _ := opensshLineAs(k, true); old != line {
-		t.Error("another name for 10.4 / 10.5")
 	}
 	f := strings.Fields(line)
 	blob, _ := base64.StdEncoding.DecodeString(f[1])
