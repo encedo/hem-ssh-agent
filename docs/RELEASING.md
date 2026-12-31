@@ -48,8 +48,13 @@ Windows files are attached marked `-unsigned`.
 Needed once:
 
 - **Azure**: in the app registration used for signing, a federated credential
-  with the subject `repo:encedo/hem-ssh-agent:environment:release`; the app
-  needs the *Artifact Signing Certificate Profile Signer* role on the signing
+  with the subject
+  `repo:encedo@7176084/hem-ssh-agent@1466467712:environment:release`
+  (issuer `https://token.actions.githubusercontent.com`, audience
+  `api://AzureADTokenExchange`). The numbers are the ids of the owner and the
+  repository: GitHub sends them for this repository, not for the older
+  encedo-wg-hsm. `https://api.github.com/repos/encedo/hem-ssh-agent/actions/oidc/customization/sub`
+  shows the prefix in use. The app needs the *Artifact Signing Certificate Profile Signer* role on the signing
   account.
 - **GitHub, repository**: an environment named `release`, with a required
   reviewer.

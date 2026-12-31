@@ -85,7 +85,9 @@ jobs:
   # release.yml has the full reasoning). There is no key in this repository:
   # the job asks GitHub for an OIDC token, Azure exchanges it for the right to
   # use the certificate, and the federated credential accepts that token only
-  # when its subject is repo:encedo/hem-ssh-agent:environment:release. The
+  # when its subject is
+  # repo:encedo@7176084/hem-ssh-agent@1466467712:environment:release (the ids are
+  # part of it, unlike encedo-wg-hsm's: docs/RELEASING.md). The
   # environment waits for a reviewer, so the reviewer approves exactly one
   # thing, the signing.
   #
