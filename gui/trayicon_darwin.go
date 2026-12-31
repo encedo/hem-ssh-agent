@@ -7,9 +7,6 @@ import (
 	"fyne.io/fyne/v2/theme"
 )
 
-//go:embed tray-key.svg
-var trayKeySVG []byte
-
 //go:embed tray-locked.svg
 var trayLockedSVG []byte
 

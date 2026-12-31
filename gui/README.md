@@ -21,8 +21,9 @@ What it does:
   one line (the raw error goes to stderr):
   - **Status**: the HEM, the keys the agent serves (each with a Copy menu;
     a key gone from the HEM is marked, *Remove missing* takes it out), whether
-    ssh uses the agent (the `IdentityAgent` line to copy if not), and
-    Settings, Close, *Keys...*, Lock / Unlock.
+    ssh uses the agent (the `IdentityAgent` line to copy if not). At the
+    bottom: Settings and About (version, commit with a link to the project, maker) as icons on the left;
+    Close, *Keys...*, Lock / Unlock on the right.
   - **Keys...**: the HEM's SSH keys (Ed25519 and post-quantum
     `ssh-mldsa44-ed25519` / `ssh-mldsa87-p384` pairs, found by their descriptions, `descr.go`),
     found without a login when the HEM allows it. Tick up to 8 HEM keys (a pair

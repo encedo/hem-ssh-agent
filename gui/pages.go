@@ -596,10 +596,14 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 			body.Add(h)
 		}
 	}
-	bs := []fyne.CanvasObject{
-		widget.NewButtonWithIcon("", theme.SettingsIcon(), func() { u.go2(pageSettings) }),
-		widget.NewButton("Close", u.win.Hide),
+	// Icons on the left, buttons on the right (owner, 2026-12-31: as Encedo
+	// Bridge's).
+	settings := widget.NewButtonWithIcon("", theme.SettingsIcon(), func() { u.go2(pageSettings) })
+	if u.busy {
+		settings.Disable()
 	}
+	about := widget.NewButtonWithIcon("", theme.InfoIcon(), u.about)
+	bs := []fyne.CanvasObject{widget.NewButton("Close", u.win.Hide)}
 	if seen && canChoose(s) {
 		bs = append(bs, widget.NewButton("Keys...", func() { u.openKeys(s.URL, false) }))
 	}
@@ -615,7 +619,7 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 		}
 		bs = append(bs, b)
 	}
-	return frame(container.NewVScroll(body), u.buttons(nil, bs...))
+	return frame(container.NewVScroll(body), u.buttons(container.NewHBox(settings, about), bs...))
 }
 
 // --- Unlock ---
