@@ -238,6 +238,8 @@ jobs:
 
   # The run's artifacts, whatever cells built. Runs when a cell failed too, so
   # the others' packages are still there to test.
+  # The parts then stay (for their one day): "Re-run failed jobs" builds only what
+  # failed and needs the others' parts again.
   artifacts:
     name: artifacts
     needs: [build, setup]
@@ -249,7 +251,7 @@ jobs:
         with:
           name: hem-ssh-agent-gui
           pattern: part-gui-*
-          delete-merged: true
+          delete-merged: ${{ needs.build.result == 'success' && needs.setup.result == 'success' }}
           retention-days: 7
 
       - name: hem-ssh-agent-cli
@@ -257,7 +259,7 @@ jobs:
         with:
           name: hem-ssh-agent-cli
           pattern: part-cli-*
-          delete-merged: true
+          delete-merged: ${{ needs.build.result == 'success' && needs.setup.result == 'success' }}
           retention-days: 7
 
       - name: hem-ssh-agent-windows-programs
@@ -265,7 +267,7 @@ jobs:
         with:
           name: hem-ssh-agent-windows-programs
           pattern: part-programs-*
-          delete-merged: true
+          delete-merged: ${{ needs.build.result == 'success' && needs.setup.result == 'success' }}
           retention-days: 7
 
   # Installed as a person would, asked for its version, and removed again
