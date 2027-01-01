@@ -7,7 +7,8 @@ name: HEM
 # The device is a virtual HEM from https://playground.ence.do kept for this
 # workflow alone. Switched on by the repository variable HEM_CI_URL (its
 # https:// address); the passphrase is the HEM_CI_PASSPHRASE secret of the
-# hem-ci environment, which only main may use.
+# hem-ci environment, which only main may use. A device still in its box is
+# personalised by the first run (scripts/ci-init.mjs).
 on:
   push:
     branches: [main]
@@ -49,6 +50,19 @@ jobs:
             exit 1
           fi
           curl -fsS --max-time 10 "$HEM_URL/api/system/version"
+
+      # The personalisation is hem-sdk-js's: the agent's own SDK has no use for it.
+      - name: hem-sdk-js
+        uses: actions/checkout@v7
+        with:
+          repository: encedo/hem-sdk-js
+          ref: 3a0a6b9560ad7c73bdb5ebdef23002924de485ca
+          path: hem-sdk-js
+
+      - name: Personalise the device if it is new, sign in
+        env:
+          HEM_PASSWORD: ${{ secrets.HEM_CI_PASSPHRASE }}
+        run: node scripts/ci-init.mjs hem-sdk-js/hem-sdk.js
 
       - name: Rust
         uses: dtolnay/rust-toolchain@stable

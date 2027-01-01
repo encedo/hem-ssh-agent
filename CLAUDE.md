@@ -83,8 +83,11 @@ prefix, personalise it, keep it for tests. The live test keys (descriptions
 "hem-ssh-agent-gui live PQC") are created on the first run and reused.
 
 CI has one of its own (`.github/workflows/hem.yml`): every push to `main` and
-nightly. `hem-sdk-rust` and `hem-sdk-go` are pushed before this repository: a
-commit naming an unpushed submodule commit fails at checkout.
+nightly. The first run personalises it (`scripts/ci-init.mjs`, with
+hem-sdk-js); a device registered anew needs nothing else.
+
+`hem-sdk-rust` and `hem-sdk-go` are pushed before this repository: a commit
+naming an unpushed submodule commit fails at checkout.
 
 Test machines: Windows (the development machine), Linux in a VM on macOS,
 macOS.
