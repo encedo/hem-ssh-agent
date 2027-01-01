@@ -61,7 +61,8 @@ Release builds are code-signed on Windows (publisher RKV) and signed and
 notarized on macOS. Each push also builds the same files as GitHub Actions
 artifacts (kept 7 days); those are not signed. The window starts the agent.
 
-- **macOS:** open the `.dmg` and drag **HEM SSH agent** to Applications. Start
+- **macOS:** open the `.dmg` and drag **HEM SSH agent** to Applications. The
+  first time, macOS asks whether to open an app from the Internet: Open. Start
   at login: Settings. To remove it, quit it and move it to the Bin.
 - **Windows:** run the `-setup.exe`. It installs for the current user, with no
   administrator rights (`%LOCALAPPDATA%\Programs\hem-ssh-agent`, Start menu,

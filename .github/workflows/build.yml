@@ -320,6 +320,7 @@ jobs:
           set -eu
           hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" hem-ssh-agent-*-macos-arm64.dmg
           app="$RUNNER_TEMP/dmg/HEM SSH agent.app"
+          [ -f "$RUNNER_TEMP/dmg/.DS_Store" ] && [ -f "$RUNNER_TEMP/dmg/.background.tiff" ] && [ -L "$RUNNER_TEMP/dmg/Applications" ]
           codesign --verify --deep --strict "$app"
           "$app/Contents/MacOS/hem-ssh-agent" --version
           "$app/Contents/MacOS/hem-ssh-agent-gui" -version

@@ -310,7 +310,7 @@ gui/            the GUI (Go + Fyne): pages.go (window, tray menu), keys.go /
                 update.go (looking for a new version, when wanted)
 gui/windows/    build.sh (zip), setup.sh + installer.nsi (setup.exe), install.ps1 / uninstall.ps1 (per user), icon
 gui/linux/      build.sh + nfpm.yaml (.deb, .rpm), install.sh / uninstall.sh (~/.local, XDG autostart)
-gui/macos/      build.sh + dmg.sh (.app in a .dmg, ad hoc signed), install.sh / uninstall.sh (LaunchAgent)
+gui/macos/      build.sh + dmg.sh (.app in a .dmg, ad hoc signed; its window: dmg-background.*, dmg-layout.*), install.sh / uninstall.sh (LaunchAgent)
 hem-sdk-rust/   submodule: the HEM SDK the agent uses
 hem-sdk-go/     submodule: the HEM SDK the window uses
 .github/workflows/  ci.yml (every push: ASCII check + build.yml with bundles uploaded),
