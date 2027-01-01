@@ -1,5 +1,5 @@
 //! The command line, shared by both executables:
-//! `hem-ssh-agent` (console: keys, pubkey, run, install, uninstall) and
+//! `hem-ssh-agent` (console: keys, new, pubkey, run, lock, install, uninstall) and
 //! `hem-ssh-agentw` (Windows, no console window: `run` in the background,
 //! logging to a file; started at logon by `install`).
 
@@ -12,6 +12,7 @@ use hem_sdk::{AuthOptions, Hem, HemError, HemOptions, RemoteOptions, SearchOptio
 use zeroize::Zeroizing;
 
 use crate::config::{self, AuthMode, Config, UvSetting};
+use crate::newkey::{self, KeyType};
 use crate::{key_scopes, listen, load_key, Auth, HemAgent, Reloader, Served};
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -49,6 +50,23 @@ enum Cmd {
         #[arg(long, env = "HEM_URL")]
         url: Option<String>,
     },
+    /// Make a new SSH key inside the HEM and print its public key line. Asks
+    /// for what is not given; with --label it asks nothing but the approval.
+    New {
+        /// HEM address; default: the configuration file's, else the window's.
+        #[arg(long, env = "HEM_URL")]
+        url: Option<String>,
+        /// The key's name: up to 64 characters, no comma.
+        #[arg(long)]
+        label: Option<String>,
+        /// The key's type [default: ssh-ed25519].
+        #[arg(long = "type", value_enum)]
+        key_type: Option<KeyType>,
+        /// Where the key logs in, [login@]host[:port]. Anyone who can reach
+        /// the HEM can read it.
+        #[arg(long)]
+        address: Option<String>,
+    },
     /// Print a key as an OpenSSH public key line (config `pubkey`, authorized_keys, GitHub).
     Pubkey {
         #[arg(long, env = "HEM_URL")]
@@ -58,6 +76,7 @@ enum Cmd {
         kid: String,
         /// A composite key's Ed25519 or P-384 half (a key of its own): the
         /// line is then `ssh-mldsa44-ed25519` or `ssh-mldsa87-p384` (see docs/PQC-ANALYSIS.md).
+        /// Default: read from the key's description.
         #[arg(long)]
         kid2: Option<String>,
     },
@@ -81,6 +100,12 @@ enum Cmd {
         #[cfg_attr(not(windows), doc = "Log to this file instead of the terminal.")]
         #[arg(long)]
         log_file: Option<PathBuf>,
+    },
+    /// Lock the running agent: the next signature needs an approval again.
+    Lock {
+        /// The agent's control channel (pipe / socket), if not the default one.
+        #[arg(long)]
+        control: Option<String>,
     },
     /// Start at logon from the current user's Run key (Windows; no
     /// administrator rights needed): the window, hem-ssh-agent-gui.exe, when
@@ -151,8 +176,12 @@ fn finish(r: Res<()>) -> ExitCode {
 
 async fn dispatch(cli: Cli, background: bool) -> Res<()> {
     match cli.cmd {
-        Cmd::Keys { url } => keys(load_config(cli.config, false)?, url).await,
-        Cmd::Pubkey { url, kid, kid2 } => pubkey(load_config(cli.config, false)?, url, kid, kid2).await,
+        Cmd::Keys { url } => keys(cli_config(cli.config, url.as_deref())?, url).await,
+        Cmd::New { url, label, key_type, address } => {
+            new(cli_config(cli.config, url.as_deref())?, url, label, key_type, address).await
+        }
+        Cmd::Pubkey { url, kid, kid2 } => pubkey(cli_config(cli.config, url.as_deref())?, url, kid, kid2).await,
+        Cmd::Lock { control } => lock(load_config(cli.config, false)?, control).await,
         Cmd::Run { login, listen, control, .. } => {
             // No file at the default place: password mode, the HEM and the
             // keys from the window (chosen.toml). A --config that is not
@@ -250,6 +279,27 @@ fn load_config(path: Option<PathBuf>, required: bool) -> Res<Option<Config>> {
     Ok(Some(config::load(&path)?))
 }
 
+/// The configuration for `keys`, `new` and `pubkey`: what it leaves open - the
+/// HEM's address and how it approves - as chosen in the window. The window's
+/// way of approving counts only for the HEM it was chosen for.
+fn cli_config(path: Option<PathBuf>, url_flag: Option<&str>) -> Res<Option<Config>> {
+    let file = path.clone().or_else(config::default_path);
+    let mut cfg = load_config(path, false)?.unwrap_or_default();
+    let chosen = match file {
+        Some(p) => config::load_chosen(&config::chosen_path(&p))?,
+        None => config::Chosen::default(),
+    };
+    fill_from(&mut cfg, chosen, url_flag);
+    Ok(Some(cfg))
+}
+
+fn fill_from(cfg: &mut Config, chosen: config::Chosen, url_flag: Option<&str>) {
+    cfg.url = cfg.url.take().or_else(|| chosen.url.clone());
+    if url_flag.or(cfg.url.as_deref()) == chosen.url.as_deref() {
+        cfg.auth = cfg.auth.or(chosen.auth);
+    }
+}
+
 /// The user password: $HEM_PASSWORD (tests) or asked on the terminal.
 fn password() -> std::io::Result<Zeroizing<String>> {
     match std::env::var("HEM_PASSWORD") {
@@ -260,11 +310,14 @@ fn password() -> std::io::Result<Zeroizing<String>> {
     }
 }
 
-/// One token for a CLI command: the password, or the phone if the
-/// configuration says `auth = "remote"`.
+/// One token for a CLI command: the password, or the phone if `auth` says so
+/// (`remote+password`: the phone, unless $HEM_PASSWORD is set).
 async fn cli_token(hem: &Hem, cfg: Option<&Config>, scope: Vec<String>, what: &str) -> Res<String> {
     match cfg {
-        Some(c) if matches!(c.auth, Some(AuthMode::Remote | AuthMode::RemotePassword)) => {
+        Some(c)
+            if c.auth == Some(AuthMode::Remote)
+                || c.auth == Some(AuthMode::RemotePassword) && std::env::var_os("HEM_PASSWORD").is_none() =>
+        {
             hem.hem_checkin().await?;
             eprintln!("approve on the phone: {what}");
             let opts = RemoteOptions {
@@ -348,7 +401,7 @@ async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
             match key_type {
                 "ED25519" => println!("{}  {}", k.kid, k.label),
                 _ => match k.description.as_deref().and_then(pqc_half) {
-                    Some(half) => println!("{}  {}  (post-quantum, {key_type}: --kid {} --kid2 {half})", k.kid, k.label, k.kid),
+                    Some(half) => println!("{}  {}  (post-quantum, {key_type}; kid2 {half})", k.kid, k.label),
                     None => continue,
                 },
             }
@@ -357,8 +410,119 @@ async fn keys(cfg: Option<Config>, url_flag: Option<String>) -> Res<()> {
     Ok(())
 }
 
+/// `new`: makes the key, prints its line, and says what the agent needs to
+/// serve it.
+async fn new(
+    cfg: Option<Config>,
+    url_flag: Option<String>,
+    label: Option<String>,
+    key_type: Option<KeyType>,
+    address: Option<String>,
+) -> Res<()> {
+    let url = match url(url_flag.clone(), cfg.as_ref()) {
+        Err(_) if label.is_none() && url_flag.is_none() && cfg.as_ref().is_none_or(|c| c.url.is_none()) && newkey::can_ask() => {
+            https_only(newkey::ask("HEM address (https://...): ")?)?
+        }
+        r => r?,
+    };
+    let hem = Hem::new(&url, HemOptions::default())?;
+    let wanted = newkey::details(label, key_type, address)?;
+    let tok = cli_token(&hem, cfg.as_ref(), wanted.key_type.scopes(), &format!("new key {}", wanted.label)).await?;
+    let key = wanted.create(&hem, &tok).await?;
+    println!("{}", key.openssh());
+    eprintln!("\nMade in the HEM. Add the line above to ~/.ssh/authorized_keys on the server.");
+    eprintln!("To serve it, tick it in the window's Keys..., or put this in config.toml (with url = \"{url}\"):\n");
+    eprintln!("[[key]]\nkid    = \"{}\"\npubkey = \"{}\"", key.kid, key.openssh());
+    Ok(())
+}
+
+/// `lock`: as Lock in the window and `ssh-add -x`, without a question.
+async fn lock(cfg: Option<Config>, control_flag: Option<String>) -> Res<()> {
+    let address = match control_flag.or_else(|| cfg.and_then(|c| c.control)) {
+        Some(a) => a,
+        None => listen::default_control_address()?,
+    };
+    let reply = crate::control::ask(&address, crate::control::Op::Lock)
+        .await
+        .map_err(|e| format!("no agent answers at {address} ({e})"))?;
+    if !reply.ok {
+        return Err(format!("not locked: {}", reply.err.unwrap_or_default()).into());
+    }
+    eprintln!("locked");
+    Ok(())
+}
+
+/// Why the halves of the configured keys are not known.
+enum NoHalves {
+    /// The HEM did not answer: worth trying again.
+    Unreachable(String),
+    Refused(String),
+}
+
+impl NoHalves {
+    fn text(self) -> String {
+        match self {
+            NoHalves::Unreachable(s) | NoHalves::Refused(s) => s,
+        }
+    }
+}
+
+/// Fills in `kid2` of the configured post-quantum keys that leave it out,
+/// from the descriptions in the HEM (read without a login). The agent
+/// compares both public halves with the configured line before it signs.
+async fn fill_halves(cfg: &mut Config, chosen: Option<&Path>) -> Result<(), NoHalves> {
+    use NoHalves::{Refused, Unreachable};
+    if !cfg.keys.iter().any(|k| k.lacks_half()) {
+        return Ok(());
+    }
+    let chosen_url = || chosen.and_then(|p| config::load_chosen(p).ok()).and_then(|c| c.url);
+    let url = cfg.url.clone().or_else(chosen_url).ok_or_else(|| Refused("a [[key]] needs the HEM's url".into()))?;
+    let url = https_only(url).map_err(|e| Refused(e.to_string()))?;
+    let hem = Hem::new(&url, HemOptions::default()).map_err(|e| Refused(e.to_string()))?;
+    let found = match hem.search_keys_all(None, DESCR_PQC, SearchOptions::default()).await {
+        Ok(f) => f,
+        Err(e) if e.status == 404 => Vec::new(), // no match
+        Err(e) if e.status == 401 || e.status == 403 => {
+            return Err(Refused("this HEM lists no keys without a login: add kid2 to the [[key]] (`hem-ssh-agent keys` shows it)".into()))
+        }
+        Err(e) => return Err(Unreachable(format!("{url}: {e}"))),
+    };
+    for k in cfg.keys.iter_mut().filter(|k| k.lacks_half()) {
+        k.kid2 = half_of(&found, &k.kid);
+        if k.kid2.is_none() {
+            return Err(Refused(format!("key {}: the HEM names no second half for it (kid2)", k.kid)));
+        }
+    }
+    Ok(())
+}
+
+/// The other half of `kid` among the HEM's post-quantum keys.
+fn half_of(found: &[hem_sdk::KeyEntry], kid: &str) -> Option<String> {
+    found.iter().find(|k| k.kid.eq_ignore_ascii_case(kid)).and_then(|k| pqc_half(k.description.as_deref()?))
+}
+
+/// The other half of post-quantum key `kid`, from its description; None for
+/// any other key. Asks as `keys` does: without a token first.
+async fn find_half(hem: &Hem, cfg: Option<&Config>, kid: &str) -> Res<Option<String>> {
+    let found = match hem.search_keys_all(None::<&str>, DESCR_PQC, SearchOptions::default()).await {
+        Err(e) if e.status == 401 || e.status == 403 => {
+            let t = cli_token(hem, cfg, vec!["keymgmt:search".into()], "list SSH keys").await?;
+            hem.search_keys_all(t.as_str(), DESCR_PQC, SearchOptions::default()).await
+        }
+        r => r,
+    };
+    match found {
+        Err(e) if e.status == 404 => Ok(None), // a HEM with no match answers 404
+        r => Ok(half_of(&r?, kid)),
+    }
+}
+
 async fn pubkey(cfg: Option<Config>, url_flag: Option<String>, kid: String, kid2: Option<String>) -> Res<()> {
     let hem = Hem::new(&url(url_flag, cfg.as_ref())?, HemOptions::default())?;
+    let kid2 = match kid2 {
+        None => find_half(&hem, cfg.as_ref(), &kid).await?,
+        given => given,
+    };
     let kids: Vec<&str> = std::iter::once(kid.as_str()).chain(kid2.as_deref()).collect();
     let tok = cli_token(&hem, cfg.as_ref(), key_scopes(&kids), "read a public key").await?;
     let key = match &kid2 {
@@ -415,13 +579,21 @@ fn served(cfg: &Config, chosen: Option<&Path>) -> Res<Served> {
 }
 
 async fn run(
-    cfg: Config,
+    mut cfg: Config,
     config_path: Option<PathBuf>,
     login: bool,
     listen_flag: Option<String>,
     control_flag: Option<String>,
 ) -> Res<()> {
     let chosen = config_path.as_deref().map(config::chosen_path);
+    // At logon the network may come after the agent: wait for the HEM.
+    while let Err(e) = fill_halves(&mut cfg, chosen.as_deref()).await {
+        match e {
+            NoHalves::Unreachable(e) => log::warn!("waiting for the HEM, for the kid2 config.toml leaves out: {e}"),
+            NoHalves::Refused(e) => return Err(e.into()),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
     // A bad choice does not stop the agent: it starts unconfigured and the
     // window chooses again. A bad configuration does.
     let first = match served(&cfg, chosen.as_deref()) {
@@ -450,10 +622,15 @@ async fn run(
     let reloader: Reloader = {
         let (config_path, chosen) = (config_path.clone(), chosen.clone());
         Arc::new(move || {
-            let cfg = match &config_path {
+            let mut cfg = match &config_path {
                 Some(p) if p.exists() => config::load(p)?,
                 _ => Config::default(),
             };
+            // One try: the one who asked for the reload sees the error.
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(fill_halves(&mut cfg, chosen.as_deref()))
+            })
+            .map_err(NoHalves::text)?;
             served(&cfg, chosen.as_deref()).map_err(|e| e.to_string())
         })
     };
@@ -642,7 +819,25 @@ fn uninstall() -> Res<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{https_only, pqc_half};
+    use super::{fill_from, https_only, pqc_half};
+    use crate::config::{AuthMode, Chosen, Config};
+
+    #[test]
+    fn the_windows_choice_for_what_the_file_leaves_open() {
+        let chosen = || Chosen { url: Some("https://a".into()), auth: Some(AuthMode::Remote), ..Chosen::default() };
+        let filled = |mut c: Config, flag: Option<&str>| {
+            fill_from(&mut c, chosen(), flag);
+            (c.url, c.auth)
+        };
+        let a = || Some("https://a".to_owned());
+        assert_eq!(filled(Config::default(), None), (a(), Some(AuthMode::Remote)));
+        assert_eq!(filled(Config::default(), Some("https://a")), (a(), Some(AuthMode::Remote)));
+        assert_eq!(filled(Config::default(), Some("https://b")).1, None, "another HEM");
+        let file = Config { url: Some("https://b".into()), ..Config::default() };
+        assert_eq!(filled(file, None), (Some("https://b".into()), None));
+        let file = Config { auth: Some(AuthMode::Password), ..Config::default() };
+        assert_eq!(filled(file, None).1, Some(AuthMode::Password));
+    }
 
     #[test]
     fn the_half_of_a_post_quantum_key() {

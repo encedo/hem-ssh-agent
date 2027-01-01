@@ -11,6 +11,7 @@ pub mod composite;
 pub mod config;
 pub mod control;
 pub mod listen;
+pub mod newkey;
 pub mod note;
 #[cfg(windows)]
 pub mod pageant;

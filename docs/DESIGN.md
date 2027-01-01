@@ -1,6 +1,6 @@
 # hem-ssh-agent - design
 
-Status: 0.1, started 2026-11-21. Design decisions and open questions.
+Started 2026-11-21. Design decisions and open questions.
 
 ## Goal
 
@@ -57,7 +57,8 @@ Agent protocol messages handled:
 |---|---|
 | `REQUEST_IDENTITIES` (11) | `IDENTITIES_ANSWER` (12): the configured HEM keys from their public keys in the configuration |
 | `SIGN_REQUEST` (13) | `SIGN_RESPONSE` (14): `string "ssh-ed25519"` + `string sig(64)`, or the composite signature under the name asked for |
-| anything else (add / remove / lock / extensions) | `FAILURE` (5) - keys are managed on the HEM, not through the agent |
+| `LOCK` (22), `UNLOCK` (23) | `SUCCESS` (6): `ssh-add -x` / `-X`, see below |
+| anything else (add / remove / extensions) | `FAILURE` (5) - keys are managed on the HEM, not through the agent |
 
 Size: an SSH user-auth blob is a few hundred bytes and `ssh-keygen -Y sign`
 signs an SSHSIG structure holding a hash of the message, so the HEM's
@@ -215,10 +216,17 @@ not done.
 `~/.config/hem-ssh-agent/` (Linux, macOS); `--config` overrides. Format in
 `src/config.rs`: `url`, `auth`, `uv`, `ttl`, `approve_timeout`, `listen`,
 `control`, `pageant`, and `[[key]]` entries
-with `kid`, for a post-quantum key `kid2` (its Ed25519 half), and `pubkey`
-(the line `hem-ssh-agent pubkey` prints). The public
+with `kid` and `pubkey` (the line `hem-ssh-agent pubkey` prints). The public
 key is in the file so the agent lists keys without a token: no phone prompt
-just to list.
+just to list. A post-quantum key's `kid2` (its Ed25519 or P-384 half) may be
+left out: `run` and `reload` read it from the description of `kid`, without a
+login, and wait for the HEM at start when it does not answer. A HEM that lists
+no keys without a login (`allow_keysearch` off) needs `kid2` in the file.
+
+`keys`, `new` and `pubkey` take the address and `auth` from the same places as
+the agent; the window's `auth` only for the HEM it was chosen for. `new`
+(`src/newkey.rs`) makes the key the window makes, `lock` is the control
+channel's `lock`.
 
 `url` and `[[key]]` may be left out (no file at all: password mode). The
 window then shows an address field and *Keys...*: it searches the HEM

@@ -19,7 +19,8 @@
 //! pubkey = "ssh-ed25519 AAAA... label"   # the output of `hem-ssh-agent pubkey`
 //!
 //! # A post-quantum composite key (src/composite.rs): an MLDSA44 key and an
-//! # Ed25519 key of its own; `pubkey --kid <kid> --kid2 <kid2>` prints the line.
+//! # Ed25519 key of its own. `kid2` may be left out: the HEM is then asked for
+//! # it at start.
 //! [[key]]
 //! kid    = "39697d0882ee3ce50c9c0380f97aef8d"   # MLDSA44
 //! kid2   = "af6c0dc2ccf97d2f691561620496cd1c"   # ED25519
@@ -75,6 +76,8 @@ pub struct KeyConfig {
     pub pubkey: String,
     /// A composite key (`ssh-mldsa44-ed25519`, `ssh-mldsa87-p384`): `kid` is
     /// the ML-DSA half, this the Ed25519 or P-384 half (`src/composite.rs`).
+    /// Absent in the configuration file: `run` reads it from the HEM, from
+    /// the description of `kid`.
     #[serde(default)]
     pub kid2: Option<String>,
 }
@@ -222,6 +225,12 @@ pub fn merge(cfg: &Config, chosen: &Chosen) -> Merged {
 }
 
 impl KeyConfig {
+    /// A composite key whose `kid2` the file leaves to the HEM.
+    pub fn lacks_half(&self) -> bool {
+        let alg = self.pubkey.split_whitespace().next().unwrap_or_default();
+        self.kid2.is_none() && [crate::composite::ALG, crate::composite::ALG_P384].contains(&alg)
+    }
+
     /// The key as the agent serves it: `ssh-ed25519`, or with `kid2` a
     /// composite `ssh-mldsa44-ed25519` or `ssh-mldsa87-p384`. Kids are 32 hex
     /// characters. The comment is the one in the line.
@@ -273,6 +282,15 @@ mod tests {
         let k = c.keys[0].agent_key().unwrap();
         assert_eq!(k.comment, "hem-ssh-agent live test");
         assert_eq!(k.openssh(), LINE);
+    }
+
+    #[test]
+    fn a_composite_key_without_its_half() {
+        let key = |pubkey: &str, kid2: Option<&str>| KeyConfig { kid: "c".into(), pubkey: pubkey.into(), kid2: kid2.map(Into::into) };
+        assert!(key("ssh-mldsa44-ed25519 AAAA x", None).lacks_half());
+        assert!(key(" ssh-mldsa87-p384 AAAA", None).lacks_half());
+        assert!(!key("ssh-mldsa44-ed25519 AAAA x", Some("d")).lacks_half());
+        assert!(!key(LINE, None).lacks_half());
     }
 
     #[test]

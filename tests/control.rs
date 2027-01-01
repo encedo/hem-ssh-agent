@@ -132,6 +132,10 @@ async fn control_channel() {
     let r = ask(&mut c, r#"{"op":"lock"}"#).await;
     assert!(r.ok, "{r:?}");
 
+    // `hem-ssh-agent lock` asks the same way.
+    assert!(hem_ssh_agent::control::ask(&address, hem_ssh_agent::control::Op::Lock).await.unwrap().ok);
+    assert!(hem_ssh_agent::control::ask(&format!("{address}-none"), hem_ssh_agent::control::Op::Lock).await.is_err());
+
     // A frame over the limit ends the connection.
     c.write_all(&((MAX_MESSAGE as u32) + 1).to_be_bytes()).await.unwrap();
     assert!(matches!(read_msg(&mut c).await, Ok(None) | Err(_)));

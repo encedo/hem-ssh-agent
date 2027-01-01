@@ -295,6 +295,21 @@ pub async fn read_msg<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Option<Vec<
     Ok(Some(b))
 }
 
+/// Asks a running agent for one thing (`hem-ssh-agent lock`): its reply.
+pub async fn ask(address: &str, op: Op) -> io::Result<Reply> {
+    #[cfg(windows)]
+    let mut s = tokio::net::windows::named_pipe::ClientOptions::new().open(address)?;
+    #[cfg(unix)]
+    let mut s = tokio::net::UnixStream::connect(address).await?;
+    write_msg(&mut s, &Request { op, build: None, token: None, source: None, ttl: None }).await?;
+    let closed = || io::Error::new(io::ErrorKind::UnexpectedEof, "the agent closed the connection");
+    let b = read_msg(&mut s).await?.ok_or_else(closed)?;
+    match serde_json::from_slice(&b).map_err(io::Error::other)? {
+        Msg::Reply { reply } => Ok(reply),
+        Msg::Event { .. } => Err(io::Error::other("the agent sent its state, not an answer")),
+    }
+}
+
 /// Serves windows until the listener fails. Each connection is independent.
 pub async fn serve<L>(mut listener: L, agent: HemAgent) -> io::Result<()>
 where
