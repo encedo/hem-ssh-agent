@@ -150,4 +150,14 @@ func TestRenderPages(t *testing.T) {
 	u.missing, u.checkedFor = map[string]bool{pq.KID: true}, servedSig(u.last)
 	u.renderWindow()
 	shot("status-missing")
+	u.missing = nil
+	u.newer = "0.9.0"
+	u.renderWindow()
+	shot("status-new-version")
+	u.about()
+	shot("about-new-version")
+	u.win.Canvas().Overlays().Top().Hide()
+	u.askDue, u.busy = true, false
+	u.renderWindow()
+	shot("ask-updates")
 }

@@ -27,12 +27,15 @@ func (u *ui) about() {
 	web := func(text, host, path string) fyne.CanvasObject {
 		return widget.NewHyperlinkWithStyle(text, &url.URL{Scheme: "https", Host: host, Path: path}, fyne.TextAlignCenter, fyne.TextStyle{})
 	}
-	var pop *widget.PopUp
-	pop = u.modal(keyIcon, windowTitle, []fyne.CanvasObject{
-		centred(widget.NewLabel("Version " + number)),
+	body := []fyne.CanvasObject{centred(widget.NewLabel("Version " + number))}
+	if l := u.newerLink(fyne.TextAlignCenter); l != nil {
+		body = append(body, l)
+	}
+	body = append(body,
 		web("Commit "+commit, "github.com", "/encedo/hem-ssh-agent"), // the project (owner, 2026-12-31)
 		centred(widget.NewLabel("RKV sp. z o.o.")),
-		web("rkv.pl", "rkv.pl", ""),
-	}, widget.NewButton("Close", func() { pop.Hide() }))
+		web("rkv.pl", "rkv.pl", ""))
+	var pop *widget.PopUp
+	pop = u.modal(keyIcon, windowTitle, body, widget.NewButton("Close", func() { pop.Hide() }))
 	pop.Show()
 }

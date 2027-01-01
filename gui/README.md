@@ -42,7 +42,12 @@ What it does:
     the password, in a modal.
   - **Settings**: the HEM's address, how tokens are approved (password,
     phone, phone or password), how long an unlock lasts, appearance,
-    start at login (macOS), *Test phone*, *Show log*.
+    start at login (macOS), new versions, *Test phone*, *Show log*.
+- **New versions** (`update.go`, as Encedo Bridge's): off until turned on, in
+  Settings or by the one question when the person first opens a window that is
+  set up. Then once a day the newest published release is read from GitHub's
+  redirect; only digits and dots of it are used. A newer one is said at the tray
+  icon and linked on the status page and in About. Nothing is downloaded.
 - While the phone is asked - for the agent (a sign, *Unlock*) or for
   the window (the keys flow) - a modal counts down the time left, with Cancel
   (and *Use password* where the password is allowed); it closes when the phone

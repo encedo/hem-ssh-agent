@@ -306,7 +306,8 @@ tests/pageant.rs  the Pageant window as PuTTY's client calls it, offline
 gui/            the GUI (Go + Fyne): pages.go (window, tray menu), keys.go /
                 keyedit.go (the HEM's SSH keys: list, new, edit, delete),
                 descr.go (key descriptions, composite public keys), sync.go
-                (keys gone from the HEM), phonewait.go (the phone's countdown)
+                (keys gone from the HEM), phonewait.go (the phone's countdown),
+                update.go (looking for a new version, when wanted)
 gui/windows/    build.sh (zip), setup.sh + installer.nsi (setup.exe), install.ps1 / uninstall.ps1 (per user), icon
 gui/linux/      build.sh + nfpm.yaml (.deb, .rpm), install.sh / uninstall.sh (~/.local, XDG autostart)
 gui/macos/      build.sh + dmg.sh (.app in a .dmg, ad hoc signed), install.sh / uninstall.sh (LaunchAgent)

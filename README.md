@@ -107,6 +107,11 @@ phone is asked for the same time and may choose another; its answer decides.
 **Until Lock** (with the password) keeps the password-derived session in the
 window, which renews the token until **Lock**.
 
+**New versions**: the window can ask GitHub once a day for the latest release
+and say when there is a newer one; you download and install it yourself. It is
+off until you turn it on (the window asks once), since GitHub then sees your IP
+address.
+
 ## Everyday use
 
 In the key's menu, **Save to ~/.ssh** puts the public half there, here

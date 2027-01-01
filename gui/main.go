@@ -100,6 +100,7 @@ type ui struct {
 	noGL bool
 
 	winState // the window's pages (pages.go)
+	updates  // a newer version (update.go)
 }
 
 func main() {
@@ -170,6 +171,7 @@ func main() {
 	}
 	bubbleClick = func() { u.open(pageStatus) }
 	go u.follow()
+	go u.watchVersion()
 	if u.trayUp {
 		a.Lifecycle().SetOnStarted(trayOnly)
 	}

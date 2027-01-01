@@ -61,12 +61,13 @@ const (
 
 // winState: what the window shows and what is typed into it (UI goroutine).
 type winState struct {
-	page     page
-	pass     *widget.Entry
-	approval *widget.Select // Settings: how tokens are approved (auth)
-	lifetime *widget.Select // Settings: how long an unlock lasts (ttl)
-	look     *widget.Select // Appearance: System, Light, Dark
-	atLogin  *widget.Check  // Settings: start at login (macOS so far)
+	page      page
+	pass      *widget.Entry
+	approval  *widget.Select // Settings: how tokens are approved (auth)
+	lifetime  *widget.Select // Settings: how long an unlock lasts (ttl)
+	look      *widget.Select // Appearance: System, Light, Dark
+	atLogin   *widget.Check  // Settings: start at login (macOS so far)
+	updateBox *widget.Check  // Settings: look for new versions
 	// phones: whether a phone is paired with the HEM at phonesAddr, asked
 	// when Settings opens.
 	phones     pairing
@@ -143,6 +144,7 @@ func (u *ui) build() {
 		}
 	}
 	u.atLogin = widget.NewCheck("", nil)
+	u.updateBox = widget.NewCheck("", nil)
 	u.addr = widget.NewEntry()
 	u.addr.SetPlaceHolder("https://")
 	u.addr.OnSubmitted = func(string) { u.submit() }
@@ -161,7 +163,10 @@ func (u *ui) build() {
 }
 
 // present shows the window at the page that fits the state.
-func (u *ui) present() { u.open(u.homePage()) }
+func (u *ui) present() {
+	u.askDue = true
+	u.open(u.homePage())
+}
 
 // open shows the window at page p.
 func (u *ui) open(p page) {
@@ -215,6 +220,7 @@ func (u *ui) go2(p page) {
 		u.approval.SetSelected(approvalLabel(s.Auth))
 		u.offerLifetimes(u.lifetime, s.Auth, u.savedLifetime(s))
 		u.atLogin.SetChecked(autostartOn())
+		u.updateBox.SetChecked(u.wantsUpdates())
 		u.askPhones(s.URL)
 	}
 	if p == pageStatus && p != u.page {
@@ -332,7 +338,10 @@ func (u *ui) renderMenu() {
 	if a := u.menuAction(s, seen, down); a != nil {
 		items = append(items, a)
 	}
-	items = append(items, fyne.NewMenuItem("Open window", func() { u.open(pageStatus) }))
+	items = append(items, fyne.NewMenuItem("Open window", func() {
+		u.askDue = true
+		u.open(pageStatus)
+	}))
 	// Fyne adds Quit only to the first tray menu it renders, not to the ones
 	// set later: so here, every time.
 	quit := fyne.NewMenuItem("Quit", u.app.Quit)
@@ -410,6 +419,7 @@ func (u *ui) renderWindow() {
 	// A margin of its own: the window's padding alone puts the buttons
 	// against the window's edge.
 	u.win.SetContent(container.New(layout.NewCustomPaddedLayout(margin, margin, margin, margin), c))
+	u.askUpdates()
 }
 
 // frame: a page - its content on top, its buttons at the bottom.
@@ -556,6 +566,9 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 	body := vbox(head)
 	if seen && s.URL != "" {
 		body.Add(muted(host(s.URL)))
+	}
+	if l := u.newerLink(fyne.TextAlignLeading); l != nil {
+		body.Add(l)
 	}
 	if seen && s.Last != nil && s.Last.Result == "no_route" { // until something works
 		l := wrapped(widget.NewLabel(noRouteHelp))
@@ -822,6 +835,7 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	if autostartSupported {
 		rows = append(rows, field("Start at login", u.atLogin, "Opens this window and the agent when you log in."))
 	}
+	rows = append(rows, field("New versions", u.updateBox, "Asks GitHub once a day; it sees this IP address."))
 	fields := form(rows...)
 	// The keys: Keys... on the status page; a new address opens them on Save.
 	test := widget.NewButton("Test phone", func() { u.go2(pageTestPhone) })
@@ -859,15 +873,20 @@ func (u *ui) onSaveSettings() {
 	if u.busy {
 		return
 	}
-	// Start at login first: a file of this window's, the agent not needed.
-	started := false
+	// Start at login and new versions first: this window's own, the agent not
+	// needed.
+	own := false
 	if autostartSupported && u.atLogin.Checked != autostartOn() {
 		if err := setAutostart(u.atLogin.Checked); err != nil {
 			log.Printf("hem-ssh-agent-gui: start at login: %v", err)
 			u.say("Start at login not changed - Show log says why.")
 			return
 		}
-		started = true
+		own = true
+	}
+	if u.updateBox.Checked != u.wantsUpdates() {
+		u.setUpdates(u.updateBox.Checked)
+		own = true
 	}
 	s, seen, _ := u.snapshot()
 	addr := strings.TrimRight(strings.TrimSpace(u.addr.Text), "/")
@@ -885,7 +904,7 @@ func (u *ui) onSaveSettings() {
 		return
 	}
 	if !newAddr && !newAuth {
-		if started {
+		if own {
 			u.say("Saved.")
 		} else {
 			u.say("Nothing changed.")
