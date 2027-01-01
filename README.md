@@ -98,7 +98,7 @@ window, which renews the token until **Lock**.
 
 ## Everyday use
 
-In the key's menu, **Save as .pub** puts the public half in `~/.ssh`, here
+In the key's menu, **Save to ~/.ssh** puts the public half there, here
 `laptop.pub`. OpenSSH takes that file wherever it asks for a key; the private
 half stays in the HEM.
 
@@ -128,8 +128,8 @@ git config --global user.signingkey ~/.ssh/laptop.pub
 git config --global commit.gpgsign true
 ```
 
-To check signatures locally, put the key's `allowed_signers` line (in its menu)
-in a file:
+To check signatures locally, put the key's `allowed_signers` line (**Copy as git
+signer** in its menu) in a file:
 
 ```bash
 git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
