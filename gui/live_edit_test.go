@@ -5,7 +5,7 @@ package main
 // search, then the keys deleted and gone - both keys of the pair. Skipped
 // unless HEM_URL and HEM_PASSWORD are set:
 //
-//	HEM_URL=https://ssh-agent-tester.playground.ence.do HEM_PASSWORD=... go test -tags migrated_fynedo -run LiveEdit -v
+//	HEM_URL=https://<prefix>.playground.ence.do HEM_PASSWORD=... go test -tags migrated_fynedo -run LiveEdit -v
 
 import (
 	"context"

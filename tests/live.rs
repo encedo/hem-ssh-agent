@@ -2,7 +2,7 @@
 //! transport (named pipe / unix socket) and an agent-protocol client.
 //! Skipped unless HEM_URL and HEM_PASSWORD are set:
 //!
-//!   HEM_URL=https://ssh-agent-tester.playground.ence.do HEM_PASSWORD=... cargo test --test live
+//!   HEM_URL=https://<prefix>.playground.ence.do HEM_PASSWORD=... cargo test --test live
 
 use std::sync::Arc;
 

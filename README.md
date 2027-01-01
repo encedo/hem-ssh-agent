@@ -32,10 +32,21 @@ says yes.
 - **No key material in config files.** The agent's files hold the HEM address,
   key ids and public keys only.
 
-Status: early (0.3). Ed25519 and both post-quantum key types work end to end
+Status: early (0.4). Ed25519 and both post-quantum key types work end to end
 against OpenSSH 10.7, `ssh-mldsa44-ed25519` against 10.6 too. Design:
 [docs/DESIGN.md](docs/DESIGN.md); post-quantum analysis:
 [docs/PQC-ANALYSIS.md](docs/PQC-ANALYSIS.md).
+
+## Try it without hardware
+
+A virtual HEM is free: register one at
+[playground.ence.do](https://playground.ence.do) and you get
+`https://<prefix>.playground.ence.do`, with real cryptography, post-quantum
+included. Personalise it in the
+[Manager](https://manager.playground.ence.do), then give its address to the
+agent. Its keys are in a database on a shared server, not in a secure element,
+so use it to try things out and never for a real server. The hardware:
+[encedo.com](https://encedo.com).
 
 ## Install
 
@@ -267,6 +278,10 @@ git config --global gpg.ssh.program C:/Windows/System32/OpenSSH/ssh-keygen.exe
 
 Built on [hem-sdk-rust](https://github.com/encedo/hem-sdk-rust) (the agent) and
 [hem-sdk-go](https://github.com/encedo/hem-sdk-go) (the window).
+
+## Security
+
+Found a hole? See [SECURITY.md](SECURITY.md).
 
 ## Licence
 

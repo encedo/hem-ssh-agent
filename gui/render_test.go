@@ -26,7 +26,7 @@ func TestRenderPages(t *testing.T) {
 	u := &ui{app: a}
 	u.build()
 	u.win.Resize(fyne.NewSize(winW, winH))
-	u.last, u.seen = Status{State: "locked", Auth: "remote+password", TTL: 900, URL: "https://ssh-agent-tester.playground.ence.do", Chosen: "chosen.toml"}, true
+	u.last, u.seen = Status{State: "locked", Auth: "remote+password", TTL: 900, URL: "https://my.ence.do", Chosen: "chosen.toml"}, true
 	for name, p := range map[string]pairing{"settings-paired": pairYes, "settings-nophone": pairNone} {
 		u.phones, u.phonesAddr = p, u.last.URL // known: not asked again
 		u.go2(pageStatus)

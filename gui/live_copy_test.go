@@ -5,7 +5,7 @@ package main
 // the fingerprint, the ssh command, the .pub file. Skipped unless HEM_URL
 // and HEM_PASSWORD are set and ssh-keygen is there:
 //
-//	HEM_URL=https://ssh-agent-tester.playground.ence.do HEM_PASSWORD=... go test -tags migrated_fynedo -run LiveCopy -v
+//	HEM_URL=https://<prefix>.playground.ence.do HEM_PASSWORD=... go test -tags migrated_fynedo -run LiveCopy -v
 
 import (
 	"context"

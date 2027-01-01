@@ -1,0 +1,90 @@
+name: HEM
+
+# The agent, the command line and the window's key handling against a HEM, as
+# encedo-wg-hsm's hem.yml: the unit tests answer the way this code believes the
+# device answers, this asks the device.
+#
+# The device is a virtual HEM from https://playground.ence.do kept for this
+# workflow alone. Switched on by the repository variable HEM_CI_URL (its
+# https:// address); the passphrase is the HEM_CI_PASSPHRASE secret of the
+# hem-ci environment, which only main may use.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '47 3 * * *'
+  workflow_dispatch:
+
+# One device, one run at a time; a queued run waits.
+concurrency:
+  group: hem-ci
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  hem:
+    name: end to end on a HEM
+    if: vars.HEM_CI_URL != ''
+    runs-on: ubuntu-24.04
+    environment: hem-ci
+    timeout-minutes: 30
+    env:
+      HEM_URL: ${{ vars.HEM_CI_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # The tests skip themselves without a passphrase: a green run that
+      # tested nothing.
+      - name: The device answers, the passphrase is there
+        env:
+          HEM_PASSWORD: ${{ secrets.HEM_CI_PASSPHRASE }}
+        run: |
+          if [ -z "$HEM_PASSWORD" ]; then
+            echo "::error::HEM_CI_PASSPHRASE is empty - is the hem-ci environment set up?"
+            exit 1
+          fi
+          curl -fsS --max-time 10 "$HEM_URL/api/system/version"
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: gui/go.mod
+          cache-dependency-path: gui/go.sum
+
+      # As build.yml.
+      - name: Libraries for the window
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc pkg-config \
+            libgl1-mesa-dev libegl1-mesa-dev xorg-dev libxxf86vm-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols
+
+      - name: The agent signs (Ed25519 and both post-quantum types)
+        env:
+          HEM_PASSWORD: ${{ secrets.HEM_CI_PASSPHRASE }}
+        run: cargo test --test live -- --nocapture
+
+      - name: The window makes, finds, edits and deletes keys
+        env:
+          HEM_PASSWORD: ${{ secrets.HEM_CI_PASSPHRASE }}
+        working-directory: gui
+        run: go test -tags migrated_fynedo -run 'LiveKeys|LiveEdit' -count=1 -v .
+
+      # The post-quantum keys the step before keeps, served from a
+      # configuration without kid2.
+      - name: The command line serves them and locks
+        env:
+          HEM_PASSWORD: ${{ secrets.HEM_CI_PASSPHRASE }}
+        run: scripts/cli-live.sh

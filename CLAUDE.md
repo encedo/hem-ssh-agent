@@ -50,7 +50,7 @@ a script or a log line (`gui/notify.go`).
 git submodule update --init
 cargo build
 cargo test                                   # offline
-HEM_URL=https://ssh-agent-tester.playground.ence.do HEM_PASSWORD=... cargo test --test live
+HEM_URL=https://<prefix>.playground.ence.do HEM_PASSWORD=... cargo test --test live
 cargo clippy --all-targets -- -D warnings
 ```
 
@@ -77,11 +77,14 @@ Pageant under its real name.
 
 ## Test device
 
-`https://ssh-agent-tester.playground.ence.do` - a HEM simulator for this
-project. Not a secret; it is here temporarily. Initialised as hem-api-tester
-T-2 does: the user passphrase is the tester's (`config.php`). The live test
-key (description `hem-ssh-agent-test`, label "hem-ssh-agent live test") is
-created on the first run and reused.
+A virtual HEM from [playground.ence.do](https://playground.ence.do): register a
+prefix, personalise it, keep it for tests. The live test keys (descriptions
+`hem-ssh-agent-test`, `hem-ssh-pqc-test*`, `hem-ssh-pqc87-test*`; the window's
+"hem-ssh-agent-gui live PQC") are created on the first run and reused.
+
+CI has one of its own (`.github/workflows/hem.yml`): every push to `main` and
+nightly. `hem-sdk-rust` and `hem-sdk-go` are pushed before this repository: a
+commit naming an unpushed submodule commit fails at checkout.
 
 Test machines: Windows (the development machine), Linux in a VM on macOS,
 macOS.

@@ -4,7 +4,7 @@ package main
 // it (descr.go), then found by the search and read. Skipped unless HEM_URL
 // and HEM_PASSWORD are set:
 //
-//	HEM_URL=https://ssh-agent-tester.playground.ence.do HEM_PASSWORD=... go test -tags migrated_fynedo -run LiveKeys -v
+//	HEM_URL=https://<prefix>.playground.ence.do HEM_PASSWORD=... go test -tags migrated_fynedo -run LiveKeys -v
 //
 // The pair is labelled liveLabel and reused when it is there.
 
