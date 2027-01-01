@@ -568,7 +568,11 @@ func (u *ui) notifyFor(title, body string, secs float64) {
 	if u.desk != nil && showBubble(title, body, secs) {
 		return
 	}
-	u.app.SendNotification(fyne.NewNotification(windowTitle+": "+title, body))
+	title = windowTitle + ": " + title
+	if runtime.GOOS == "windows" {
+		title, body = scriptSafe(title), scriptSafe(body)
+	}
+	u.app.SendNotification(fyne.NewNotification(title, body))
 }
 
 func (u *ui) snapshot() (Status, bool, string) {
