@@ -1,7 +1,7 @@
 ; The Windows installer, for the current user: no administrator rights (as
 ; Encedo Bridge's). Does what install.ps1 does, into the same place.
 ;
-;   makensis -DVERSION=0.5.0 -DARCH=amd64|arm64 -DBIN=<directory with the programs> -DOUT=<setup.exe> installer.nsi
+;   makensis -DVERSION=0.5.1 -DARCH=amd64|arm64 -DBIN=<directory with the programs> -DOUT=<setup.exe> installer.nsi
 ;
 ; Silent: setup.exe /S, "%LOCALAPPDATA%\Programs\hem-ssh-agent\uninstall.exe" /S.
 ; The configuration (%APPDATA%\hem-ssh-agent) and the log are never touched,

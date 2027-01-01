@@ -16,7 +16,7 @@ Release. Publishing the draft is done by hand.
 3. Tag and push the tag:
 
    ```sh
-   git tag v0.5.0 && git push origin v0.5.0
+   git tag v0.5.1 && git push origin v0.5.1
    ```
 
    The tag has to name the version (`v<version>`, or `v<version>-rc1` for a
