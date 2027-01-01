@@ -33,7 +33,7 @@ says yes.
   key ids and public keys only.
 
 Status: early (0.3). Ed25519 and both post-quantum key types work end to end
-against OpenSSH 10.7, `ssh-mldsa44-ed25519` against 10.6 too. Linux packaging is being tested. Design:
+against OpenSSH 10.7, `ssh-mldsa44-ed25519` against 10.6 too. Design:
 [docs/DESIGN.md](docs/DESIGN.md); post-quantum analysis:
 [docs/PQC-ANALYSIS.md](docs/PQC-ANALYSIS.md).
 
@@ -46,11 +46,9 @@ on amd64 and arm64 and for macOS on Apple silicon:
   (macOS 15 or later), a `-setup.exe` (Windows), a `.deb` and a `.rpm` (Linux);
 - `hem-ssh-agent-cli-...`: the command line alone (`.tar.gz`, `.zip`).
 
-Each push also builds them as GitHub Actions artifacts (kept 7 days). Release
-builds are code-signed on Windows and signed and notarized on macOS, once the
-certificates are configured (docs/RELEASING.md); until then they go out
-marked `-unsigned` (Windows) or ad hoc signed (macOS). The window starts the
-agent.
+Release builds are code-signed on Windows (publisher RKV) and signed and
+notarized on macOS. Each push also builds the same files as GitHub Actions
+artifacts (kept 7 days); those are not signed. The window starts the agent.
 
 - **macOS:** open the `.dmg` and drag **HEM SSH agent** to Applications. Start
   at login: Settings. To remove it, quit it and move it to the Bin.
@@ -76,8 +74,10 @@ Open the window and give it the HEM's address. Then open **Keys...**:
   deletes the key.
 
 The status page shows the line ssh needs if it is not yet pointed at the agent:
-`IdentityAgent ~/.hem-ssh-agent/hem-ssh-agent.sock` in `~/.ssh/config`
-(Linux, macOS). On Windows the agent answers on the OpenSSH pipe.
+in `~/.ssh/config`, `IdentityAgent ~/.hem-ssh-agent/hem-ssh-agent.sock` on
+macOS and `IdentityAgent ${XDG_RUNTIME_DIR}/hem-ssh-agent.sock` on Linux
+(without `XDG_RUNTIME_DIR`, the same path as on macOS). On Windows the agent
+answers on the OpenSSH pipe.
 
 **Unlock**, in the tray menu or the window, does the same ahead of time, so that
 the next `ssh` does not wait. When `ssh` itself has to wait for the phone, the
@@ -95,6 +95,74 @@ How the HEM approves is set in **Settings**:
 phone is asked for the same time and may choose another; its answer decides.
 **Until Lock** (with the password) keeps the password-derived session in the
 window, which renews the token until **Lock**.
+
+## Everyday use
+
+In the key's menu, **Save as .pub** puts the public half in `~/.ssh`, here
+`laptop.pub`. OpenSSH takes that file wherever it asks for a key; the private
+half stays in the HEM.
+
+**Let a server know the key, then log in:**
+
+```bash
+ssh-copy-id -f -i ~/.ssh/laptop.pub me@server.example.com
+ssh me@server.example.com
+```
+
+`scp`, `rsync`, `sftp` and VS Code Remote go through `ssh`, so they work the
+same way.
+
+**git over SSH:** add the public key to your account on GitHub or another
+server, then clone as usual. Use an Ed25519 key where post-quantum keys are not
+accepted yet.
+
+```bash
+git clone git@github.com:me/project.git
+```
+
+**Sign every commit:**
+
+```bash
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/laptop.pub
+git config --global commit.gpgsign true
+```
+
+To check signatures locally, put the key's `allowed_signers` line (in its menu)
+in a file:
+
+```bash
+git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
+git log --show-signature -1
+```
+
+**Sign a file, and check it:**
+
+```bash
+ssh-keygen -Y sign -n file -f ~/.ssh/laptop.pub release.tar.gz
+ssh-keygen -Y verify -f ~/.ssh/allowed_signers -I me@example.com -n file \
+  -s release.tar.gz.sig < release.tar.gz
+```
+
+**One key for one server,** in `~/.ssh/config`:
+
+```
+Host work
+    HostName server.example.com
+    User me
+    IdentityFile ~/.ssh/laptop.pub
+    IdentitiesOnly yes
+```
+
+**Through a jump host.** Both logins are signed on your computer, and nothing is
+forwarded to the host in between:
+
+```bash
+ssh -J me@bastion.example.com me@inside.example.com
+```
+
+**Leaving the desk:** *Lock* in the tray menu, or `hem-ssh-agent lock`. The next
+signature needs your approval again.
 
 ### Post-quantum keys
 
@@ -133,10 +201,36 @@ anyone who can reach the HEM.
 git clone --recurse-submodules https://github.com/encedo/hem-ssh-agent
 cd hem-ssh-agent && cargo build --release
 
-hem-ssh-agent keys   --url https://my.ence.do                 # the HEM's SSH keys
-hem-ssh-agent pubkey --url https://my.ence.do --kid <kid>      # an Ed25519 key's line
-hem-ssh-agent pubkey --url https://my.ence.do --kid <kid> --kid2 <kid2>   # a post-quantum key's
-hem-ssh-agent run                                              # serve (the window does this)
+hem-ssh-agent keys   --url https://my.ence.do              # the HEM's SSH keys
+hem-ssh-agent new    --url https://my.ence.do              # make a key inside the HEM: asks for the details
+hem-ssh-agent pubkey --url https://my.ence.do --kid <kid>  # a key's line for authorized_keys
+hem-ssh-agent run                                          # serve (the window does this)
+hem-ssh-agent run --login                                  # the same, unlocked with the password now
+hem-ssh-agent lock                                         # lock the running agent
+```
+
+`--url` may be left out when the window or `config.toml` already names the HEM.
+In a script, `new` takes everything as arguments and prints only the public key
+on standard output. The approval is still needed: the phone, or the HEM
+password (asked for, or in `HEM_PASSWORD`).
+
+```bash
+hem-ssh-agent new --label laptop --type ssh-mldsa44-ed25519 --address git@example.com
+```
+
+On macOS the installed program is
+`/Applications/HEM SSH agent.app/Contents/MacOS/hem-ssh-agent`. Quit the window
+before `run`: it runs the same agent, at the same address.
+`run` serves the keys chosen in the window, or those in `config.toml` (below),
+until Ctrl+C.
+
+Point `ssh-add` at the agent with `SSH_AUTH_SOCK` (the `IdentityAgent` path
+above; not needed on Windows), then:
+
+```bash
+ssh-add -L    # the keys served
+ssh-add -X    # unlock: the HEM password (not when only the phone approves)
+ssh-add -x    # lock, as `hem-ssh-agent lock`; ssh-add asks for a password, anything will do
 ```
 
 `config.toml` is optional. It lives in `%APPDATA%\hem-ssh-agent\` (Windows) or
@@ -151,15 +245,17 @@ ttl  = 900             # token lifetime, seconds
 approve_timeout = 90   # remote: seconds to wait for the phone
 pageant = false        # Windows: also answer as Pageant (only while none runs)
 
-[[key]]                # Ed25519
+[[key]]                # a key to serve; `new` prints this section
 kid    = "<kid>"
 pubkey = "ssh-ed25519 AAAA... label"
-
-[[key]]                # post-quantum: the ML-DSA key and its other half
-kid    = "<kid>"
-kid2   = "<kid2>"
-pubkey = "ssh-mldsa44-ed25519 AAAA... label"
 ```
+
+The `[[key]]` sections say which of the HEM's keys ssh may use, up to eight (a
+post-quantum key counts as two). They are needed only without the window, where
+the same choice is made by ticking keys. The public key is there so that the
+agent can list its keys without asking for an approval. A post-quantum key's
+second half is found in the HEM; a HEM that lists no keys without a login needs
+it named too, `kid2 = "<kid2>"` (`hem-ssh-agent keys` shows it).
 
 On Windows with Git, use the system OpenSSH rather than Git's bundled one:
 

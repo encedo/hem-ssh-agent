@@ -1,7 +1,8 @@
 hem-ssh-agent for Windows (@ARCH@), build @BUILD@
-An SSH agent whose Ed25519 keys live in an Encedo HEM (firmware 1.3 or later).
+An SSH agent whose keys, Ed25519 and post-quantum, live in an Encedo HEM
+(firmware 1.3 or later).
 
-  hem-ssh-agent.exe      the command line: keys, pubkey, run, install
+  hem-ssh-agent.exe      the command line: keys, new, pubkey, run, lock, install
   hem-ssh-agentw.exe     the same agent without a console window
   hem-ssh-agent-gui.exe  the tray icon: state, phone approvals, Unlock
   install.ps1            installs for the current user (no administrator)
@@ -10,6 +11,7 @@ An SSH agent whose Ed25519 keys live in an Encedo HEM (firmware 1.3 or later).
 1. The configuration, %APPDATA%\hem-ssh-agent\config.toml:
 
      .\hem-ssh-agent.exe keys   --url https://<your HEM>
+     .\hem-ssh-agent.exe new    --url https://<your HEM>     makes a key
      .\hem-ssh-agent.exe pubkey --url https://<your HEM> --kid <kid>
 
      url  = "https://<your HEM>"
@@ -31,9 +33,9 @@ An SSH agent whose Ed25519 keys live in an Encedo HEM (firmware 1.3 or later).
      git config --global gpg.ssh.program C:/Windows/System32/OpenSSH/ssh-keygen.exe
      git config --global user.signingkey C:/path/to/key.pub
 
-Password mode: Unlock from the tray icon. "Remember the password until Lock"
-keeps the key derived from it in the window, which renews the agent's token
-by itself; off, unlock again when the token expires.
+Password mode: Unlock from the tray icon. "Until Lock" (Settings, Unlock for)
+keeps the session made with it in the window, which renews the agent's token
+by itself; otherwise unlock again when the token expires.
 
 Log: %LOCALAPPDATA%\hem-ssh-agent\agent.log (Settings: Show log)
 Source, licence (MIT): https://github.com/encedo/hem-ssh-agent

@@ -3,6 +3,29 @@
 Instructions for AI agents working in this repository. Design decisions:
 [docs/DESIGN.md](docs/DESIGN.md) - read it first.
 
+## What this is
+
+An SSH agent whose private keys live in an Encedo HEM (a hardware security
+module reached over HTTPS) and never leave it. `ssh`, `git` and PuTTY talk to it
+as to any agent; each signature is made in the HEM after an approval on the
+phone or with the HEM password. Key types: `ssh-ed25519`,
+`ssh-mldsa44-ed25519`, `ssh-mldsa87-p384`. For Windows, Linux and macOS.
+
+| Where | What |
+|---|---|
+| `src/agent.rs` | the agent protocol answered from the HEM: tokens, lock, signing |
+| `src/composite.rs` | the post-quantum hybrid keys and signatures |
+| `src/listen.rs`, `src/pageant.rs` | the transports: unix socket, Windows pipe, Pageant |
+| `src/control.rs` | the channel the window drives the agent through |
+| `src/app.rs`, `src/newkey.rs`, `src/config.rs` | the command line and the configuration |
+| `gui/` | the tray icon and the window (Go + Fyne), a process of its own |
+| `hem-sdk-rust/`, `hem-sdk-go/` | submodules: the HEM's API for the agent and the window |
+| `docs/` | design, post-quantum analysis, releasing |
+
+Text from a sign request (a user name, a namespace) comes from outside, from a
+remote host when the agent is forwarded: never put it unfiltered into a shell,
+a script or a log line (`gui/notify.go`).
+
 ## Ground rules
 
 - **Everything that talks to the HEM lives in hem-sdk-rust** (submodule
