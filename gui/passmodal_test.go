@@ -109,24 +109,27 @@ func TestPhoneWaitUsePassword(t *testing.T) {
 // The same in the window: the buttons themselves.
 func TestPhoneWaitButtons(t *testing.T) {
 	for _, auth := range []string{"remote+password", "remote"} {
-		u := &ui{app: test.NewApp()}
-		u.build()
+		u := &ui{app: newThreadedApp(t)}
+		fyne.DoAndWait(u.build)
 		u.last, u.seen = Status{State: "ready", Auth: auth, URL: "https://h"}, true
 		ks := newKeySession("https://h", nil, true)
 		ks.wait, ks.askPass = u.windowPhoneWait, u.windowAskPass(ks)
 		u.ks = ks
-		press := func(name string) bool {
-			top := u.win.Canvas().Overlays().Top()
-			if top == nil {
-				return false
-			}
-			for _, o := range test.LaidOutObjects(top) {
-				if b, ok := o.(*widget.Button); ok && b.Text == name {
-					test.Tap(b)
-					return true
+		press := func(name string) (pressed bool) {
+			fyne.DoAndWait(func() {
+				top := u.win.Canvas().Overlays().Top()
+				if top == nil {
+					return
 				}
-			}
-			return false
+				for _, o := range test.LaidOutObjects(top) {
+					if b, ok := o.(*widget.Button); ok && b.Text == name {
+						test.Tap(b)
+						pressed = true
+						return
+					}
+				}
+			})
+			return pressed
 		}
 		asking, end := make(chan struct{}), make(chan error, 1)
 		go func() {
@@ -146,15 +149,18 @@ func TestPhoneWaitButtons(t *testing.T) {
 			}
 			continue
 		}
-		for i := 0; u.passOK == nil && i < 200; i++ {
+		for i, up := 0, false; !up && i < 200; i++ {
 			time.Sleep(10 * time.Millisecond)
+			fyne.DoAndWait(func() { up = u.passOK != nil })
 		}
-		u.pass.SetText("secret")
+		fyne.DoAndWait(func() { u.pass.SetText("secret") })
 		if !press("Approve") {
 			t.Fatal("no password modal")
 		}
-		if err := <-end; err != nil || string(ks.pass) != "secret" || u.win.Canvas().Overlays().Top() != nil {
-			t.Fatalf("%v, pass %q", err, ks.pass)
+		err, left := <-end, false
+		fyne.DoAndWait(func() { left = u.win.Canvas().Overlays().Top() != nil })
+		if err != nil || string(ks.pass) != "secret" || left {
+			t.Fatalf("%v, pass %q, a modal left: %v", err, ks.pass, left)
 		}
 	}
 }
@@ -289,8 +295,8 @@ func TestSearchAsksAgain(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer s.Close()
-	u := &ui{app: test.NewApp()}
-	u.build()
+	u := &ui{app: newThreadedApp(t)}
+	fyne.DoAndWait(u.build)
 	u.last, u.seen = Status{State: "locked", Auth: "password", AuthFixed: true, URL: s.URL}, true
 	asked := func() bool {
 		for range 200 {
@@ -313,7 +319,7 @@ func TestSearchAsksAgain(t *testing.T) {
 		u.submit()
 	})
 	if !asked() {
-		t.Fatalf("not asked again: %q", u.message)
+		t.Fatal("not asked again")
 	}
 	fyne.DoAndWait(func() {
 		if u.message != "Keys not listed: Wrong password - check it and try again." {

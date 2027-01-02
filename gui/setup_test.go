@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/test"
 )
 
 // The first setup, nothing said yet about how tokens are approved: a phone
@@ -48,16 +47,15 @@ func TestSetupAsksThePairedPhone(t *testing.T) {
 		{"Settings say phone, none paired", false, false, "unconfigured", "remote+password", "remote+password", false, false},
 	} {
 		paired = c.paired
-		u := &ui{app: test.NewApp()}
-		u.build()
+		u := &ui{app: newThreadedApp(t)}
+		fyne.DoAndWait(u.build)
 		st := Status{State: c.state, Auth: c.auth, AuthFixed: c.fixed, Chosen: filepath.Join(t.TempDir(), "chosen.toml")}
 		if c.chosen != "" {
 			if err := writeChosenAuth(st.Chosen, c.chosen, 900); err != nil {
 				t.Fatal(err)
 			}
 		}
-		u.last, u.seen = st, true
-		fyne.DoAndWait(func() { u.openKeysAs(s.URL, true, st) })
+		fyne.DoAndWait(func() { u.last, u.seen = st, true; u.openKeysAs(s.URL, true, st) })
 		listed := false
 		for range 100 {
 			fyne.DoAndWait(func() { listed = !u.busy })

@@ -58,7 +58,7 @@ func TestNewVersion(t *testing.T) {
 	u.build()
 	u.last, u.seen = Status{State: "ready", Auth: "password", URL: "https://h"}, true
 	asked := make(chan bool, 10)
-	u.latest = func(context.Context) (string, error) { asked <- true; return "", errors.New("no network") }
+	u.latest = func(context.Context) (string, error) { asked <- true; select {} } // no answer of its own
 	u.checkVersion()
 	if u.checking {
 		t.Fatal("on without being asked for")
@@ -104,7 +104,7 @@ func TestNewVersion(t *testing.T) {
 func TestAskUpdates(t *testing.T) {
 	u := &ui{app: test.NewApp()}
 	u.build()
-	u.latest = func(context.Context) (string, error) { return "", errors.New("no network") }
+	u.latest = func(context.Context) (string, error) { select {} } // no answer
 	up := func() bool { return u.win.Canvas().Overlays().Top() != nil }
 	u.last, u.seen = Status{State: "ready", Auth: "password", URL: "https://h"}, true
 	u.renderWindow()
