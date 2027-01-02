@@ -84,14 +84,7 @@ func TestRenderPages(t *testing.T) {
 	u.message = "Saved, but the agent did not take it: the control channel did not answer in time."
 	u.renderWindow()
 	shot("settings-long-message")
-	u.go2(pageTestPhone)
-	u.message = "Sent. The phone should show 1234 5678."
-	u.renderWindow()
-	shot("test-phone")
-	u.message = ""
-	u.onTestPhone()
-	shot("test-phone-password")
-	u.passHide()
+
 	// The keys flow with a post-quantum pair.
 	ed := bytes.Repeat([]byte{9}, 32)
 	pq := hemKey{KID: "39697d0882ee3ce50c9c0380f97aef8d", Label: "laptop PQ", PubKey: bytes.Repeat([]byte{7}, mldsa44PK),

@@ -38,14 +38,13 @@ What it does:
     window. For how long is set in Settings.
   - **The HEM password** is typed in one place, a modal over the page that
     needs it: it says what for and which HEM. With a paired phone the phone is
-    asked first; *Use password* there opens the modal. *Test phone* always
-    takes the password.
+    asked first; *Use password* there opens the modal.
   - **New SSH key**, **Edit**, **Delete**: one *Approve*. With a paired phone the
     phone is asked (that window has *Use password* and *Cancel*), without one
     the password, in a modal.
   - **Settings**: the HEM's address, how tokens are approved (password,
     phone, phone or password), how long an unlock lasts, appearance,
-    start at login (macOS), new versions, *Test phone*, *Show log*.
+    start at login (macOS), new versions, *Show log*.
 - **New versions** (`update.go`, as Encedo Bridge's): off until turned on, in
   Settings or by the one question when the person first opens a window that is
   set up. Then once a day the newest published release is read from GitHub's

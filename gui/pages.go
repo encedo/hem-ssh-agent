@@ -4,7 +4,7 @@ package main
 // action it calls for, Open window and Quit. The window is one fixed-size
 // window whose content is one page at a time, each with one job: Status,
 // SSH keys, New SSH key, Key created, Edit,
-// Delete, the first-run setup, Settings and Test phone.
+// Delete, the first-run setup and Settings.
 //
 // The pages are drawn again from the state on every change (renderWindow);
 // the fields a person types into (password, address, key name) are made once
@@ -53,7 +53,6 @@ const (
 	pageCreated
 	pageSetup
 	pageSettings
-	pageTestPhone
 	pageEditKey
 	pageDeleteKey
 )
@@ -398,8 +397,6 @@ func (u *ui) renderWindow() {
 		title, c = "Set up", u.setupPage(s)
 	case pageSettings:
 		title, c = "Settings", u.settingsPage(s)
-	case pageTestPhone:
-		title, c = "Test the phone", u.testPhonePage(s)
 	case pageEditKey:
 		title, c = "Edit SSH key", u.editKeyPage(s)
 	case pageDeleteKey:
@@ -810,11 +807,7 @@ func (u *ui) settingsPage(s Status) fyne.CanvasObject {
 	rows = append(rows, field("New versions", u.updateBox, "Asks GitHub once a day; it sees this IP address."))
 	fields := form(rows...)
 	// The keys: Keys... on the status page; a new address opens them on Save.
-	test := widget.NewButton("Test phone", func() { u.go2(pageTestPhone) })
-	if s.URL == "" || u.phonesAddr != s.URL || u.phones != pairYes {
-		test.Disable() // no phone paired, or not known yet
-	}
-	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(test, widget.NewButton("Show log", u.onLog)))
+	body := vbox(fields, gap(theme.Padding()*3), container.NewHBox(widget.NewButton("Show log", u.onLog)))
 	if s.KeysFixed || s.URLFixed || s.AuthFixed || s.TTLFixed {
 		body.Add(muted("Greyed out: named in the configuration file (" + agentConfigHint() + ")."))
 	}
@@ -1044,69 +1037,6 @@ func lifetimeHint(auth string) string {
 		return "The phone may choose another time."
 	}
 	return "How long one password login signs."
-}
-
-// testPhonePage: the HEM sends eight digits to the paired phones, the
-// Authenticator shows them - a check that the phone gets what the HEM sends.
-func (u *ui) testPhonePage(s Status) fyne.CanvasObject {
-	body := vbox(heading("Test the phone"),
-		muted("The HEM sends eight digits to the paired phone."),
-		muted("The Encedo Authenticator shows them; nothing changes."))
-	send := primary("Send", u.onTestPhone)
-	if u.busy {
-		send.Disable()
-	}
-	return frame(body, u.buttons(nil, widget.NewButton("Back", func() { u.go2(pageSettings) }), send))
-}
-
-func (u *ui) onTestPhone() {
-	s, _, _ := u.snapshot()
-	if u.busy || s.URL == "" {
-		return
-	}
-	u.say("") // the last test's answer
-	u.askPassword("Send", "To send the test", s.URL, func(pass []byte) { u.sendPhoneTest(s.URL, pass) }, func() {})
-}
-
-func (u *ui) sendPhoneTest(url string, pass []byte) {
-	u.busy, u.message = true, "Sending..."
-	u.renderWindow()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		code, sent, err := testPhones(ctx, url, pass)
-		clear(pass)
-		fyne.Do(func() {
-			u.busy = false
-			switch {
-			case err != nil:
-				u.say(testPhoneError(err))
-			case sent == 0:
-				u.say("The HEM has a paired phone, but the test did not go out - try again in a minute.")
-			default:
-				u.say(fmt.Sprintf("Sent. The phone should show %s %s.", code[:4], code[4:]))
-			}
-		})
-	}()
-}
-
-// testPhoneError: the broker's answers to a test, said plainly.
-func testPhoneError(err error) string {
-	var he *hem.HemError
-	if errors.As(err, &he) {
-		switch he.Status {
-		case 409:
-			return "The phone no longer gets messages - pair it again in Encedo Manager."
-		case 429:
-			return "Tested a moment ago - try again in a minute."
-		case 502:
-			return "The message service failed - try again later."
-		}
-	}
-	if errors.Is(err, errNoPhone) {
-		return "No phone is paired with this HEM - pair one in Encedo Manager."
-	}
-	return "Not sent: " + humanError(err)
 }
 
 func lifetimeLabel(secs int) string {
