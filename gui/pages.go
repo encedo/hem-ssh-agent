@@ -294,6 +294,7 @@ func (u *ui) endKeys() {
 	if u.ks != nil {
 		u.ks.close()
 		u.ks = nil
+		u.busy = false // what it was doing no longer reports
 	}
 	u.hemKeys, u.created, u.afterSignIn, u.setup = nil, nil, nil, false
 	clear(u.ticked)
@@ -938,7 +939,13 @@ func (u *ui) onSaveSettings() {
 				}
 				u.forget() // a remembered password belonged to the old way
 				if newAddr {
-					u.openKeys(addr, false)
+					if auth != "" {
+						s.Auth = auth
+					}
+					if ttl != 0 {
+						s.TTL = ttl
+					}
+					u.openKeysAs(addr, false, s)
 					return
 				}
 				if s.State == "ready" || s.Kept {
@@ -1178,6 +1185,12 @@ func agentConfigHint() string { return "config.toml" }
 // searched - without a login when the HEM allows it, otherwise Sign in.
 func (u *ui) openKeys(addr string, setup bool) {
 	s, _, _ := u.snapshot()
+	u.openKeysAs(addr, setup, s)
+}
+
+// openKeysAs: openKeys with the state given - Settings has just changed it and
+// the agent's snapshot may still be the old one.
+func (u *ui) openKeysAs(addr string, setup bool, s Status) {
 	u.endKeys()
 	u.setup, u.ksAddr = setup, addr
 	if addr == s.URL {
@@ -1189,7 +1202,28 @@ func (u *ui) openKeys(addr string, setup bool) {
 	u.ks.wait, u.ks.askPass = u.windowPhoneWait, u.windowAskPass(u.ks)
 	u.ks.ttl = tokenTTL(u.savedLifetime(s))
 	u.page, u.message = pageKeys, ""
-	u.search()
+	if u.ks.phone || !authOpen(s) {
+		u.search()
+		return
+	}
+	// The first setup: a paired phone approves it, as Set up says. Without
+	// one, or when the HEM does not tell, the password.
+	ks := u.ks
+	u.busy, u.message = true, "Looking for the HEM's SSH keys..."
+	u.renderWindow()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		p, names := phonePaired(ctx, addr)
+		u.do(func() {
+			if u.ks != ks {
+				return // closed meanwhile
+			}
+			u.phones, u.phonesAddr, u.phoneNames = p, addr, names
+			ks.phone, ks.adopt = p == pairYes, p == pairYes
+			u.search()
+		})
+	}()
 }
 
 // search lists the HEM's SSH keys with the session as it is.
@@ -1691,7 +1725,11 @@ func (u *ui) onUseKeys() {
 			ks.refused(err)
 			msg = "Keys not read: " + keysError(err)
 		default:
-			if err := writeChosen(s.Chosen, addr, picked); err != nil {
+			err := writeChosen(s.Chosen, addr, picked)
+			if err == nil && ks.adopt && len(ks.pass) == 0 {
+				err = writeChosenAuth(s.Chosen, "remote+password", 0)
+			}
+			if err != nil {
 				log.Printf("hem-ssh-agent-gui: writing %s: %v", s.Chosen, err)
 				msg = "The choice could not be saved."
 			} else if _, err := ask(ctx, u.control, Request{Op: "reload"}); err != nil {

@@ -111,6 +111,9 @@ type keySession struct {
 	c     *hem.Client
 	pass  []byte
 	phone bool // the phone may approve (a remote mode)
+	// adopt: nobody has said yet how tokens are approved and a phone is paired:
+	// keys chosen without the password make it "phone, or the password".
+	adopt bool
 	// ttl: the lifetime asked of the phone for the token the agent then signs
 	// with (complete), seconds; 0: the phone's own.
 	ttl int
@@ -615,6 +618,17 @@ func writeChosenAuth(path, auth string, ttl int) error {
 	}
 	f.Auth, f.TTL = auth, ttl
 	return saveChosen(path, f)
+}
+
+// authOpen: how tokens are approved was never chosen - not set up yet, and
+// neither the configuration nor Settings names it (the agent then says
+// password, its default).
+func authOpen(s Status) bool {
+	if s.State != "unconfigured" || s.AuthFixed || s.Chosen == "" {
+		return false
+	}
+	f, err := readChosen(s.Chosen)
+	return err == nil && f.Auth == ""
 }
 
 // saveChosen replaces chosen.toml at path in one step (a reader never sees
