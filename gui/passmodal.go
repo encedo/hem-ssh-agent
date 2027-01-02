@@ -1,8 +1,9 @@
 package main
 
-// The password in a modal (owner, 2026-12-30): New SSH key, Edit and Delete
-// show the key alone; the HEM password is asked for once Approve is
-// pressed and no phone is paired, or Use password in the phone wait.
+// The HEM password is typed in one place, a modal over the page that needs it
+// (owner, 2026-12-30 and 2027-01-02: no page has a password field). With a
+// phone paired the phone is asked first and Use password in its wait
+// opens the modal; it says what the password is for and which HEM gets it.
 
 import (
 	"context"
@@ -36,15 +37,50 @@ func (u *ui) approveKey(fits func() bool, act func(pass []byte)) {
 	switch {
 	case u.busy || !fits():
 	case u.passNeeded(s) && !(u.ks.phone && u.phonePaired(u.ksAddr)):
-		u.askPassword("Approve", act, func() {})
+		u.askPassword("Approve", u.passWhy(), u.ksAddr, act, func() {})
 	default:
 		act(nil)
 	}
 }
 
-// askPassword: the modal; then gets the password typed, cancelled runs on
+// passWhy: what the keys flow wants the password for, by its page.
+func (u *ui) passWhy() string {
+	switch u.page {
+	case pageNewKey:
+		return "To make the key"
+	case pageEditKey:
+		return "To save the changes"
+	case pageDeleteKey:
+		return "To delete the key"
+	}
+	if u.hemKeys == nil {
+		return "To list the SSH keys"
+	}
+	return "To read the public keys"
+}
+
+// keysPassword: the keys flow needs the password - the modal over its page,
+// with msg (why again) on it; then retry, or cancelled.
+func (u *ui) keysPassword(msg string, retry, cancelled func()) {
+	ks := u.ks
+	u.say(msg)
+	u.askPassword("Approve", u.passWhy(), u.ksAddr, func(pass []byte) {
+		if u.ks != ks { // closed meanwhile
+			clear(pass)
+			return
+		}
+		ks.pass = pass
+		retry()
+	}, func() {
+		if u.ks == ks {
+			cancelled()
+		}
+	})
+}
+
+// askPassword: the modal, saying why and for the HEM at url; then gets the password typed, cancelled runs on
 // Cancel. The returned func closes it; nil: not opened (one is open).
-func (u *ui) askPassword(name string, then func(pass []byte), cancelled func()) func() {
+func (u *ui) askPassword(name, why, url string, then func(pass []byte), cancelled func()) func() {
 	if u.win == nil || u.passOK != nil {
 		return nil
 	}
@@ -67,7 +103,9 @@ func (u *ui) askPassword(name string, then func(pass []byte), cancelled func()) 
 		done()
 		then(pass)
 	}
-	pop = u.modal(theme.LoginIcon(), "HEM password", []fyne.CanvasObject{u.pass}, widget.NewButton("Cancel", u.passCancel), ok)
+	what, where := centred(widget.NewLabel(why)), centred(widget.NewLabel(host(url)))
+	where.Importance, where.Truncation = widget.LowImportance, fyne.TextTruncateEllipsis
+	pop = u.modal(theme.LoginIcon(), "HEM password", []fyne.CanvasObject{what, where, u.pass}, widget.NewButton("Cancel", u.passCancel), ok)
 	pop.Show()
 	u.win.Canvas().Focus(u.pass)
 	return done
@@ -81,7 +119,7 @@ func (u *ui) windowAskPass(ks *keySession) func(context.Context) bool {
 		var hide func()
 		fyne.Do(func() {
 			if u.ks == ks {
-				hide = u.askPassword("Approve", func(pass []byte) {
+				hide = u.askPassword("Approve", u.passWhy(), u.ksAddr, func(pass []byte) {
 					if u.ks == ks { // else the window was closed meanwhile
 						ks.pass = pass
 					}

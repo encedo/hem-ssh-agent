@@ -3,7 +3,7 @@ package main
 // The window and the tray menu. The tray menu says the state, offers the one
 // action it calls for, Open window and Quit. The window is one fixed-size
 // window whose content is one page at a time, each with one job: Status,
-// Unlock, Sign in (to list keys), SSH keys, New SSH key, Key created, Edit,
+// SSH keys, New SSH key, Key created, Edit,
 // Delete, the first-run setup, Settings and Test phone.
 //
 // The pages are drawn again from the state on every change (renderWindow);
@@ -48,7 +48,6 @@ type page int
 
 const (
 	pageStatus page = iota
-	pageSignIn
 	pageKeys
 	pageNewKey
 	pageCreated
@@ -109,8 +108,6 @@ type winState struct {
 	target *hemKey
 	// setup: the keys flow runs as the first-run setup (steps shown).
 	setup bool
-	// afterSignIn runs once the Sign in page has the password (nil: the phone).
-	afterSignIn func(pass []byte)
 	// useBtn: the keys page's main button, its count kept current as boxes
 	// are ticked without drawing the page again.
 	useBtn *widget.Button
@@ -210,7 +207,7 @@ func (u *ui) centre() {
 
 // go2 switches the page and draws it.
 func (u *ui) go2(p page) {
-	if p != pageSignIn && p != pageKeys && p != pageNewKey && p != pageCreated && p != pageEditKey && p != pageDeleteKey {
+	if p != pageKeys && p != pageNewKey && p != pageCreated && p != pageEditKey && p != pageDeleteKey {
 		u.endKeys()
 	}
 	if p == pageSettings && p != u.page {
@@ -252,8 +249,6 @@ func (u *ui) focus() {
 		return
 	}
 	switch u.page {
-	case pageSignIn, pageTestPhone:
-		u.win.Canvas().Focus(u.pass)
 	case pageNewKey:
 		u.win.Canvas().Focus(u.keyName)
 	case pageSetup:
@@ -277,8 +272,6 @@ func (u *ui) submit() {
 		return
 	}
 	switch u.page {
-	case pageSignIn:
-		u.onSignIn()
 	case pageNewKey:
 		u.onCreateKey()
 	case pageEditKey:
@@ -296,8 +289,11 @@ func (u *ui) endKeys() {
 		u.ks = nil
 		u.busy = false // what it was doing no longer reports
 	}
-	u.hemKeys, u.created, u.afterSignIn, u.setup = nil, nil, nil, false
+	u.hemKeys, u.created, u.setup = nil, nil, false
 	clear(u.ticked)
+	if u.passCancel != nil && !u.unlocking {
+		u.passCancel() // the password it asked for
+	}
 }
 
 // closeWindow: hidden, not closed (the tray keeps the application); without a
@@ -392,8 +388,6 @@ func (u *ui) renderWindow() {
 	var title string
 	var c fyne.CanvasObject
 	switch u.page {
-	case pageSignIn:
-		title, c = "Sign in to the HEM", u.signInPage(s)
 	case pageKeys:
 		title, c = "SSH keys", u.keysPage()
 	case pageNewKey:
@@ -527,14 +521,14 @@ func centerV(o fyne.CanvasObject) fyne.CanvasObject {
 	return container.NewVBox(layout.NewSpacer(), o, layout.NewSpacer())
 }
 
-// steps: the setup's progress (n of 3), nil outside the setup.
+// steps: the setup's progress (n of 2), nil outside the setup.
 func (u *ui) steps(n int) fyne.CanvasObject {
 	if !u.setup && u.page != pageSetup {
 		return nil
 	}
 	p := widget.NewProgressBar()
-	p.SetValue(float64(n) / 3)
-	p.TextFormatter = func() string { return fmt.Sprintf("Step %d of 3", n) }
+	p.SetValue(float64(n) / 2)
+	p.TextFormatter = func() string { return fmt.Sprintf("Step %d of 2", n) }
 	return p
 }
 
@@ -638,30 +632,6 @@ func (u *ui) statusPage(s Status, seen bool) fyne.CanvasObject {
 
 // --- Unlock ---
 
-// approveButtons: the footer of Sign in - Cancel, then Approve by password
-// and Approve by phone, both green, named alike (owner, 2026-12-16); without
-// the phone (none paired, or not this mode) one button, named single.
-func (u *ui) approveButtons(cancel func(), single string, byPass, byPhone func()) fyne.CanvasObject {
-	bs := []fyne.CanvasObject{widget.NewButton("Cancel", cancel)}
-	if byPhone == nil {
-		bs = append(bs, primary(single, byPass))
-	} else {
-		bs = append(bs, primary("Approve by password", func() {
-			if u.pass.Text == "" { // never the phone in its place
-				u.say(humanError(errNoPassword))
-				return
-			}
-			byPass()
-		}), primary("Approve by phone", byPhone))
-	}
-	for _, b := range bs[1:] {
-		if u.busy {
-			b.(*widget.Button).Disable()
-		}
-	}
-	return u.buttons(nil, bs...)
-}
-
 // phonePaired: a phone is known to be paired with the HEM at url (asked
 // once; the page is drawn again when the answer comes).
 func (u *ui) phonePaired(url string) bool {
@@ -711,7 +681,8 @@ func (u *ui) unlockByPassword() {
 // askUnlock: the modal; after a failed login again. Cancel ends a sign that
 // waits for the password, as Lock does.
 func (u *ui) askUnlock() {
-	if u.askPassword("Unlock", u.unlockWith, func() {
+	s, _, _ := u.snapshot()
+	if u.askPassword("Unlock", "To unlock the agent", s.URL, u.unlockWith, func() {
 		if s, seen, _ := u.snapshot(); seen && s.Pending != nil && s.Pending.Password {
 			u.onLock()
 		}
@@ -976,7 +947,7 @@ func (u *ui) askPhones(url string) {
 				return // another HEM since
 			}
 			u.phones, u.phoneNames = p, names
-			if u.page == pageSettings || u.page == pageNewKey || u.page == pageSignIn {
+			if u.page == pageSettings || u.page == pageNewKey {
 				u.renderWindow()
 			}
 		})
@@ -1080,8 +1051,7 @@ func lifetimeHint(auth string) string {
 func (u *ui) testPhonePage(s Status) fyne.CanvasObject {
 	body := vbox(heading("Test the phone"),
 		muted("The HEM sends eight digits to the paired phone."),
-		muted("The Encedo Authenticator shows them; nothing changes."),
-		form(field("Password", u.pass, "The HEM password: sending the test needs a login.")))
+		muted("The Encedo Authenticator shows them; nothing changes."))
 	send := primary("Send", u.onTestPhone)
 	if u.busy {
 		send.Disable()
@@ -1094,18 +1064,17 @@ func (u *ui) onTestPhone() {
 	if u.busy || s.URL == "" {
 		return
 	}
-	if u.pass.Text == "" {
-		u.say(humanError(errNoPassword))
-		return
-	}
-	pass := []byte(u.pass.Text)
-	u.pass.SetText("")
+	u.say("") // the last test's answer
+	u.askPassword("Send", "To send the test", s.URL, func(pass []byte) { u.sendPhoneTest(s.URL, pass) }, func() {})
+}
+
+func (u *ui) sendPhoneTest(url string, pass []byte) {
 	u.busy, u.message = true, "Sending..."
 	u.renderWindow()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		code, sent, err := testPhones(ctx, s.URL, pass)
+		code, sent, err := testPhones(ctx, url, pass)
 		clear(pass)
 		fyne.Do(func() {
 			u.busy = false
@@ -1182,7 +1151,7 @@ func agentConfigHint() string { return "config.toml" }
 // --- the keys flow ---
 
 // openKeys starts the keys flow for the HEM at addr: its SSH keys are
-// searched - without a login when the HEM allows it, otherwise Sign in.
+// searched - without a login when the HEM allows it, otherwise after one.
 func (u *ui) openKeys(addr string, setup bool) {
 	s, _, _ := u.snapshot()
 	u.openKeysAs(addr, setup, s)
@@ -1202,12 +1171,14 @@ func (u *ui) openKeysAs(addr string, setup bool, s Status) {
 	u.ks.wait, u.ks.askPass = u.windowPhoneWait, u.windowAskPass(u.ks)
 	u.ks.ttl = tokenTTL(u.savedLifetime(s))
 	u.page, u.message = pageKeys, ""
-	if u.ks.phone || !authOpen(s) {
+	first := authOpen(s)
+	if !first && s.Auth != "remote+password" {
 		u.search()
 		return
 	}
-	// The first setup: a paired phone approves it, as Set up says. Without
-	// one, or when the HEM does not tell, the password.
+	// The first setup: a paired phone approves it, as Set up says; without
+	// one, or when the HEM does not tell, the password. "Phone, or the
+	// password": the phone, unless the HEM says none is paired.
 	ks := u.ks
 	u.busy, u.message = true, "Looking for the HEM's SSH keys..."
 	u.renderWindow()
@@ -1220,7 +1191,11 @@ func (u *ui) openKeysAs(addr string, setup bool, s Status) {
 				return // closed meanwhile
 			}
 			u.phones, u.phonesAddr, u.phoneNames = p, addr, names
-			ks.phone, ks.adopt = p == pairYes, p == pairYes
+			if first {
+				ks.phone, ks.adopt = p == pairYes, p == pairYes
+			} else {
+				ks.phone = p != pairNone
+			}
 			u.search()
 		})
 	}()
@@ -1245,62 +1220,25 @@ func (u *ui) search() {
 			u.busy = false
 			switch {
 			case errors.Is(err, errPasswordNeeded):
-				u.signIn(func(pass []byte) {
-					u.ks.pass = pass
-					u.page = pageKeys
-					u.search()
-				})
+				u.keysPassword("", u.search, u.cancelKeys)
 				return
 			case errors.Is(err, errNoSSHKeys):
 				u.hemKeys, u.message = []hemKey{}, "No SSH keys in the HEM yet."
 			case err != nil:
+				typed := len(ks.pass) > 0
 				ks.refused(err)
-				u.message = "Keys not listed: " + keysError(err)
+				msg := "Keys not listed: " + keysError(err)
+				if typed && ks.pass == nil { // a wrong password: once more
+					u.keysPassword(msg, u.search, u.cancelKeys)
+					return
+				}
+				u.message = msg
 			default:
 				u.hemKeys, u.message = keys, ""
 			}
 			u.renderWindow()
 		})
 	}()
-}
-
-// signIn shows Sign in; then runs with the password typed (or nil when the
-// phone is chosen).
-func (u *ui) signIn(then func(pass []byte)) {
-	u.afterSignIn = then
-	u.page, u.message = pageSignIn, ""
-	u.renderWindow()
-	u.focus()
-}
-
-func (u *ui) signInPage(s Status) fyne.CanvasObject {
-	body := vbox(u.steps(2), heading("Sign in to the HEM"),
-		muted("To list its SSH keys and read their public keys - "+host(u.ksAddr)),
-		form(field("Password", u.pass, "")))
-	var phone func()
-	if u.ks != nil && u.ks.phone && u.phonePaired(u.ksAddr) {
-		phone = func() {
-			if f := u.afterSignIn; f != nil {
-				u.afterSignIn = nil
-				f(nil)
-			}
-		}
-	}
-	return frame(body, u.approveButtons(u.cancelKeys, "Sign in", u.onSignIn, phone))
-}
-
-func (u *ui) onSignIn() {
-	if u.pass.Text == "" {
-		u.message = humanError(errNoPassword)
-		u.renderWindow()
-		return
-	}
-	pass := []byte(u.pass.Text)
-	u.pass.SetText("")
-	if f := u.afterSignIn; f != nil {
-		u.afterSignIn = nil
-		f(pass)
-	}
 }
 
 func (u *ui) cancelKeys() {
@@ -1320,7 +1258,7 @@ func (u *ui) keysPage() fyne.CanvasObject {
 	// second line would run into the list.
 	say := muted(tick)
 	say.Wrapping, say.Truncation = fyne.TextWrapOff, fyne.TextTruncateEllipsis
-	top := vbox(u.steps(3), say)
+	top := vbox(u.steps(2), say)
 	rows := container.NewVBox()
 	for i := range u.hemKeys {
 		if i > 0 {
@@ -1522,13 +1460,7 @@ func (u *ui) withPub(kid string, f func(hemKey)) {
 			u.busy = false
 			switch {
 			case errors.Is(err, errPasswordNeeded):
-				back := u.page
-				u.signIn(func(pass []byte) {
-					u.ks.pass = pass
-					u.page = back
-					u.renderWindow()
-					u.withPub(kid, f)
-				})
+				u.keysPassword("", func() { u.withPub(kid, f) }, func() {})
 				return
 			case err != nil:
 				u.message = "Public key not read: " + keysError(err)
@@ -1709,13 +1641,11 @@ func (u *ui) onUseKeys() {
 		tok, err := ks.complete(ctx, picked)
 		if errors.Is(err, errPasswordNeeded) {
 			fyne.Do(func() {
+				if u.ks != ks {
+					return // closed meanwhile
+				}
 				u.busy = false
-				u.signIn(func(pass []byte) {
-					u.ks.pass = pass
-					u.page = pageKeys
-					u.renderWindow()
-					u.onUseKeys()
-				})
+				u.keysPassword("", u.onUseKeys, func() {})
 			})
 			return
 		}
@@ -1776,7 +1706,7 @@ func keysError(err error) string {
 	case errors.Is(err, errNoSSHKeys):
 		return "The HEM has no SSH keys for this agent."
 	case errors.Is(err, errPasswordNeeded):
-		return "The HEM wants a login - sign in with the HEM password."
+		return "The HEM wants a login with its password."
 	case errors.Is(err, errCancelled):
 		return "Cancelled."
 	}

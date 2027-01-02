@@ -2,10 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 
@@ -237,4 +242,86 @@ func TestSavedLifetime(t *testing.T) {
 	if tokenTTL(untilLock) != maxTTL || tokenTTL(300) != 300 {
 		t.Error("tokenTTL")
 	}
+}
+
+// The keys list asks for the password over itself: what was ticked stays,
+// Cancel goes back to the list, and leaving the keys closes the modal.
+func TestKeysPassword(t *testing.T) {
+	u := &ui{app: test.NewApp()}
+	u.build()
+	u.last, u.seen = Status{State: "locked", Auth: "password", URL: "https://h"}, true
+	ks := newKeySession("https://h", nil, false)
+	u.ks, u.ksAddr, u.page = ks, "https://h", pageKeys
+	u.hemKeys = []hemKey{{KID: "01", Label: "a"}}
+	u.ticked["01"] = true
+	retried, cancelled := 0, 0
+	ask := func() { u.keysPassword("", func() { retried++ }, func() { cancelled++ }) }
+	ask()
+	if u.passOK == nil || u.page != pageKeys {
+		t.Fatal("no modal over the keys")
+	}
+	u.passCancel()
+	if cancelled != 1 || retried != 0 || !u.ticked["01"] || u.page != pageKeys || u.passOK != nil {
+		t.Fatal("Cancel lost the list")
+	}
+	ask()
+	u.pass.SetText("secret")
+	u.submit()
+	if retried != 1 || string(ks.pass) != "secret" || !u.ticked["01"] {
+		t.Fatal("not gone on with the password")
+	}
+	ask()
+	u.go2(pageStatus)
+	if u.passOK != nil || cancelled != 1 || u.win.Canvas().Overlays().Top() != nil {
+		t.Fatal("the modal outlived the keys")
+	}
+}
+
+// A HEM that lists nothing without a login: a wrong password asks again,
+// Cancel leaves the keys.
+func TestSearchAsksAgain(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/api/auth/token" {
+			spk := base64.StdEncoding.EncodeToString(append([]byte{9}, make([]byte, 31)...))
+			_, _ = io.WriteString(w, `{"eid":"e","spk":"`+spk+`","jti":"j","exp":4000000000,"lbl":"l"}`)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer s.Close()
+	u := &ui{app: test.NewApp()}
+	u.build()
+	u.last, u.seen = Status{State: "locked", Auth: "password", AuthFixed: true, URL: s.URL}, true
+	asked := func() bool {
+		for range 200 {
+			up := false
+			fyne.DoAndWait(func() { up = u.passOK != nil })
+			if up {
+				return true
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return false
+	}
+	fyne.DoAndWait(func() { u.openKeys(s.URL, false) })
+	if !asked() {
+		t.Fatal("not asked")
+	}
+	fyne.DoAndWait(func() {
+		u.ks.c = hem.NewClient(s.URL, hem.Config{DisableTokenCache: true, AllowPlainHTTPLogin: true}) // the fake is http
+		u.pass.SetText("wrong")
+		u.submit()
+	})
+	if !asked() {
+		t.Fatalf("not asked again: %q", u.message)
+	}
+	fyne.DoAndWait(func() {
+		if u.message != "Keys not listed: Wrong password - check it and try again." {
+			t.Error("does not say why")
+		}
+		u.passCancel()
+		if u.page != pageStatus || u.ks != nil {
+			t.Error("Cancel stays in the keys")
+		}
+	})
 }

@@ -45,6 +45,7 @@ func TestSetupAsksThePairedPhone(t *testing.T) {
 		{"Settings say password", true, false, "unconfigured", "password", "password", false, false},
 		{"set up with the password", true, false, "locked", "", "password", false, false},
 		{"Settings say phone", true, false, "unconfigured", "remote+password", "remote+password", true, false},
+		{"Settings say phone, none paired", false, false, "unconfigured", "remote+password", "remote+password", false, false},
 	} {
 		paired = c.paired
 		u := &ui{app: test.NewApp()}

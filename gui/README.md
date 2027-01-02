@@ -36,7 +36,10 @@ What it does:
   - **Unlock** (here and in the tray menu) has no page: with a paired phone the
     phone is asked at once, without one the password, in a modal over the
     window. For how long is set in Settings.
-  - **Sign in**: the password, or *Approve by phone* with a paired phone.
+  - **The HEM password** is typed in one place, a modal over the page that
+    needs it: it says what for and which HEM. With a paired phone the phone is
+    asked first; *Use password* there opens the modal. *Test phone* always
+    takes the password.
   - **New SSH key**, **Edit**, **Delete**: one *Approve*. With a paired phone the
     phone is asked (that window has *Use password* and *Cancel*), without one
     the password, in a modal.

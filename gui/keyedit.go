@@ -147,8 +147,7 @@ func (u *ui) deleteKey(pass []byte) {
 
 // run does a HEM action of the keys flow in the background (the password
 // typed, else the session's or the phone), then on the Fyne thread done,
-// whose message the keys list shows. A login the HEM wants first goes
-// through Sign in.
+// whose message the keys list shows.
 func (u *ui) run(pass []byte, busy string, act func(context.Context, *keySession) error, done func() string) {
 	ks := u.ks
 	if len(pass) > 0 {
